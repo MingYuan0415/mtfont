@@ -12,7 +12,10 @@ static int failures;
         }                                                                                          \
     } while (0)
 
-static long long absll(long long v) { return v < 0 ? -v : v; }
+static long long absll(long long v)
+{
+    return v < 0 ? -v : v;
+}
 
 static void init_outline(mtfont_outline_t *g, int n)
 {
@@ -62,10 +65,12 @@ static void same_raster(const mtfont_face_t *f, const mtfont_outline_t *a,
     mtfont_status_t sb = render(f, b, &wb, pb, sizeof pb, &bb);
     CHECK(sa == MTFONT_OK && sb == MTFONT_OK);
     CHECK(ba.width == bb.width && ba.height == bb.height);
-    if (sa == MTFONT_OK && sb == MTFONT_OK && ba.width == bb.width && ba.height == bb.height) {
+    if (sa == MTFONT_OK && sb == MTFONT_OK && ba.width == bb.width && ba.height == bb.height)
+    {
         int maxdiff = 0;
         size_t n = (size_t)ba.width * ba.height;
-        for (size_t i = 0; i < n; i++) {
+        for (size_t i = 0; i < n; i++)
+        {
             int d = (int)pa[i] - (int)pb[i];
             if (d < 0)
                 d = -d;
@@ -146,7 +151,8 @@ int main(void)
     memset(guard, 0xA5, sizeof guard);
     st = draw(&f, &tri, &work, guard + 16, 12 * 8, 12);
     CHECK(st == MTFONT_OK);
-    for (size_t i = 0; i < 16; i++) {
+    for (size_t i = 0; i < 16; i++)
+    {
         CHECK(guard[i] == 0xA5);
         CHECK(guard[16 + 12 * 8 + i] == 0xA5);
     }

@@ -9,14 +9,16 @@
 #include <limits.h>
 #include <stdlib.h>
 
-typedef struct {
+typedef struct
+{
     FT_Vector points[MTFONT_MAX_POINTS];
     short ends[MTFONT_MAX_CONTOURS];
     unsigned char tags[MTFONT_MAX_POINTS];
     FT_Outline shape;
 } reference_t;
 
-typedef struct {
+typedef struct
+{
     FT_Library lib;
     FT_Face src;
     reference_t reference;
@@ -26,7 +28,8 @@ typedef struct {
 mt_host_t *mt_host_create(void)
 {
     mt_host_t *ctx = calloc(1, sizeof *ctx);
-    if (!ctx || FT_Init_FreeType(&ctx->lib)) {
+    if (!ctx || FT_Init_FreeType(&ctx->lib))
+    {
         free(ctx);
         return NULL;
     }
@@ -35,7 +38,8 @@ mt_host_t *mt_host_create(void)
 
 void mt_host_destroy(mt_host_t *ctx)
 {
-    if (ctx) {
+    if (ctx)
+    {
         if (ctx->src)
             FT_Done_Face(ctx->src);
         FT_Done_FreeType(ctx->lib);
@@ -50,11 +54,14 @@ static int set_weight(mt_host_t *ctx, int weight)
         return 0;
     FT_Fixed *coords = calloc(mm->num_axis, sizeof *coords);
     int found = 0;
-    if (coords) {
-        for (unsigned i = 0; i < mm->num_axis; i++) {
+    if (coords)
+    {
+        for (unsigned i = 0; i < mm->num_axis; i++)
+        {
             const FT_Var_Axis *a = &mm->axis[i];
             coords[i] = a->def;
-            if (a->tag == FT_MAKE_TAG('w', 'g', 'h', 't') && weight > 0 && weight <= 1000) {
+            if (a->tag == FT_MAKE_TAG('w', 'g', 'h', 't') && weight > 0 && weight <= 1000)
+            {
                 coords[i] = (FT_Fixed)weight * 65536;
                 found = a->minimum <= coords[i] && coords[i] <= a->maximum;
             }
@@ -72,11 +79,13 @@ const char *mt_source_open(mt_host_t *ctx, const uint8_t *data, size_t size, int
                            int32_t metrics[4])
 {
     if (ctx->src || !size || size > LONG_MAX ||
-        FT_New_Memory_Face(ctx->lib, data, (FT_Long)size, 0, &ctx->src)) {
+            FT_New_Memory_Face(ctx->lib, data, (FT_Long)size, 0, &ctx->src))
+    {
         return "cannot open font";
     }
     FT_Face src = ctx->src;
-    if (!FT_IS_SCALABLE(src) || FT_Select_Charmap(src, FT_ENCODING_UNICODE)) {
+    if (!FT_IS_SCALABLE(src) || FT_Select_Charmap(src, FT_ENCODING_UNICODE))
+    {
         return "a scalable font with a Unicode character map is required";
     }
     if (weight && !set_weight(ctx, weight))
@@ -92,7 +101,7 @@ uint32_t mt_source_next(mt_host_t *ctx, uint32_t previous)
 {
     FT_UInt idx;
     FT_ULong cp = previous == UINT32_MAX ? FT_Get_First_Char(ctx->src, &idx)
-                                         : FT_Get_Next_Char(ctx->src, previous, &idx);
+                  : FT_Get_Next_Char(ctx->src, previous, &idx);
     return idx && cp <= 0x10ffff ? (uint32_t)cp : UINT32_MAX;
 }
 
@@ -104,30 +113,34 @@ const char *mt_source_glyph(mt_host_t *ctx, uint32_t cp, mtfont_outline_t *out)
         return "missing code point";
     if (FT_Load_Glyph(src, id,
                       FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP |
-                          FT_LOAD_NO_AUTOHINT))
+                      FT_LOAD_NO_AUTOHINT))
         return "cannot load outline";
     FT_GlyphSlot slot = src->glyph;
     if (slot->format != FT_GLYPH_FORMAT_OUTLINE)
         return "unsupported glyph format";
     FT_Outline *s = &slot->outline;
     if ((unsigned)s->n_points > MTFONT_MAX_POINTS ||
-        (unsigned)s->n_contours > MTFONT_MAX_CONTOURS || slot->advance.x < 0 ||
-        slot->advance.x > UINT16_MAX) {
+            (unsigned)s->n_contours > MTFONT_MAX_CONTOURS || slot->advance.x < 0 ||
+            slot->advance.x > UINT16_MAX)
+    {
         return "glyph exceeds point, contour or advance limit";
     }
     out->advance = (uint16_t)slot->advance.x;
     out->point_count = (uint16_t)s->n_points;
     out->contour_count = (uint16_t)s->n_contours;
-    for (unsigned i = 0; i < out->point_count; i++) {
+    for (unsigned i = 0; i < out->point_count; i++)
+    {
         const FT_Vector v = s->points[i];
-        if (v.x < INT16_MIN || v.x > INT16_MAX || v.y < INT16_MIN || v.y > INT16_MAX) {
+        if (v.x < INT16_MIN || v.x > INT16_MAX || v.y < INT16_MIN || v.y > INT16_MAX)
+        {
             return "source coordinate exceeds 16 bits";
         }
         out->x[i] = (int16_t)v.x;
         out->y[i] = (int16_t)v.y;
         out->tags[i] = (uint8_t)FT_CURVE_TAG(s->tags[i]);
     }
-    for (unsigned i = 0; i < out->contour_count; i++) {
+    for (unsigned i = 0; i < out->contour_count; i++)
+    {
         out->ends[i] = (uint16_t)s->contours[i];
     }
     return NULL;
@@ -140,18 +153,23 @@ static FT_Pos scale(int16_t value, unsigned px, int32_t grid)
     return (FT_Pos)((v + (v < 0 ? -grid / 2 : grid / 2)) / grid);
 }
 
-static int32_t floor_px(FT_Pos v) { return (int32_t)((v - (v < 0 ? 63 : 0)) / 64); }
+static int32_t floor_px(FT_Pos v)
+{
+    return (int32_t)((v - (v < 0 ? 63 : 0)) / 64);
+}
 
 static mtfont_status_t reference_measure(const mtfont_face_t *face, const mtfont_outline_t *glyph,
-                                         unsigned px, reference_t *work, mtfont_box_t *box)
+        unsigned px, reference_t *work, mtfont_box_t *box)
 {
     if (!face || !glyph || !work || !box || !px || px > 1024 || face->grid < 16 ||
-        face->units < 16 || glyph->point_count > MTFONT_MAX_POINTS ||
-        glyph->contour_count > MTFONT_MAX_CONTOURS) {
+            face->units < 16 || glyph->point_count > MTFONT_MAX_POINTS ||
+            glyph->contour_count > MTFONT_MAX_CONTOURS)
+    {
         return MTFONT_INVALID;
     }
     unsigned first = 0;
-    for (unsigned c = 0; c < glyph->contour_count; c++) {
+    for (unsigned c = 0; c < glyph->contour_count; c++)
+    {
         unsigned end = glyph->ends[c];
         if (end < first || end >= glyph->point_count)
             return MTFONT_INVALID;
@@ -160,7 +178,8 @@ static mtfont_status_t reference_measure(const mtfont_face_t *face, const mtfont
     }
     if (first != glyph->point_count)
         return MTFONT_INVALID;
-    for (unsigned i = 0; i < glyph->point_count; i++) {
+    for (unsigned i = 0; i < glyph->point_count; i++)
+    {
         if (glyph->tags[i] > 2)
             return MTFONT_INVALID;
         work->tags[i] = glyph->tags[i];
@@ -168,13 +187,19 @@ static mtfont_status_t reference_measure(const mtfont_face_t *face, const mtfont
         work->points[i].y = scale(glyph->y[i], px, face->grid);
     }
     /* The signedness of FT_Outline's tags and contour indices varies by version. */
-    work->shape = (FT_Outline){.n_points = glyph->point_count,
-                               .n_contours = glyph->contour_count,
-                               .points = work->points,
-                               .tags = (void *)work->tags,
-                               .contours = (void *)work->ends};
+    work->shape = (FT_Outline)
+    {
+        .n_points = glyph->point_count,
+        .n_contours = glyph->contour_count,
+        .points = work->points,
+        .tags = (void *)work->tags,
+        .contours = (void *)work->ends
+    };
     *box =
-        (mtfont_box_t){.advance = ((uint32_t)glyph->advance * px + face->units / 2) / face->units};
+        (mtfont_box_t)
+    {
+        .advance = ((uint32_t)glyph->advance * px + face->units / 2) / face->units
+    };
     if (!glyph->point_count)
         return MTFONT_OK;
     FT_BBox bounds;
@@ -194,14 +219,15 @@ mtfont_status_t mt_host_measure(mt_host_t *ctx, uint16_t units, uint16_t grid,
 {
     mtfont_face_t face = {.units = units, .grid = grid};
     return reference ? reference_measure(&face, glyph, px, &ctx->reference, box)
-                     : mtfont_measure(&face, glyph, px, box);
+           : mtfont_measure(&face, glyph, px, box);
 }
 
 mtfont_status_t mt_host_draw(mt_host_t *ctx, uint16_t units, uint16_t grid,
                              const mtfont_outline_t *glyph, unsigned px, const mtfont_box_t *box,
                              int reference, uint8_t *out, size_t size)
 {
-    if (!reference) {
+    if (!reference)
+    {
         mtfont_face_t face = {.units = units, .grid = grid};
         return mtfont_draw(&face, glyph, px, &ctx->raster, out, size, box->width);
     }
@@ -214,12 +240,19 @@ mtfont_status_t mt_host_draw(mt_host_t *ctx, uint16_t units, uint16_t grid,
                         .pitch = (int)box->width,
                         .pixel_mode = FT_PIXEL_MODE_GRAY,
                         .num_grays = 256,
-                        .buffer = out};
+                        .buffer = out
+                       };
     memset(out, 0, (size_t)box->width * box->height);
     return FT_Outline_Get_Bitmap(ctx->lib, &ctx->reference.shape, &bitmap) ? MTFONT_RASTER_ERROR
-                                                                           : MTFONT_OK;
+           : MTFONT_OK;
 }
 
-size_t mt_host_face_size(void) { return sizeof(mtfont_face_t); }
+size_t mt_host_face_size(void)
+{
+    return sizeof(mtfont_face_t);
+}
 
-size_t mt_host_outline_size(void) { return sizeof(mtfont_outline_t); }
+size_t mt_host_outline_size(void)
+{
+    return sizeof(mtfont_outline_t);
+}

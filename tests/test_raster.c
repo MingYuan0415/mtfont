@@ -22,14 +22,17 @@ static void rect(mtfont_outline_t *g, int16_t x0, int16_t y0, int16_t x1, int16_
     g->contour_count = 1;
     g->x[0] = x0;
     g->y[0] = y0;
-    if (reverse) {
+    if (reverse)
+    {
         g->x[1] = x0;
         g->y[1] = y1;
         g->x[2] = x1;
         g->y[2] = y1;
         g->x[3] = x1;
         g->y[3] = y0;
-    } else {
+    }
+    else
+    {
         g->x[1] = x1;
         g->y[1] = y0;
         g->x[2] = x1;
@@ -58,8 +61,10 @@ static void check_large_bands(void)
     pixels[n] = 0x5a;
     CHECK(mtfont_draw(&face, &g, 1024, &work, pixels, n, 1024) == MTFONT_OK);
     unsigned wrong = 0;
-    for (unsigned y = 0; y < 1024; y++) {
-        for (unsigned x = 0; x < 1024; x++) {
+    for (unsigned y = 0; y < 1024; y++)
+    {
+        for (unsigned x = 0; x < 1024; x++)
+        {
             unsigned expected = x + y < 1023 ? 0 : (x + y == 1023 ? 128 : 255);
             wrong += pixels[1024 * y + x] != expected;
         }

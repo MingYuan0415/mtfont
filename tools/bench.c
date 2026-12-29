@@ -11,7 +11,8 @@
 static int number(const char *text, int maximum, int *out)
 {
     int value = 0;
-    for (; *text; ++text) {
+    for (; *text; ++text)
+    {
         if (*text < '0' || *text > '9')
             return 0;
         value = value * 10 + (*text - '0');
@@ -28,12 +29,14 @@ static uint8_t *load_file(const char *path, size_t *length)
     long end;
     size_t got;
     uint8_t *bytes = NULL;
-    if (file == NULL) {
+    if (file == NULL)
+    {
         fprintf(stderr, "bench: cannot open %s: %s\n", path, strerror(errno));
         return NULL;
     }
     if (fseek(file, 0, SEEK_END) != 0 || (end = ftell(file)) < 0 ||
-        (unsigned long)end > MAX_FILE_BYTES) {
+            (unsigned long)end > MAX_FILE_BYTES)
+    {
         fprintf(stderr, "bench: cannot size %s (maximum 64 MiB)\n", path);
         fclose(file);
         return NULL;
@@ -42,7 +45,8 @@ static uint8_t *load_file(const char *path, size_t *length)
     if (fseek(file, 0, SEEK_SET) == 0)
         bytes = malloc(*length != 0 ? *length : 1);
     got = bytes != NULL ? fread(bytes, 1, *length, file) : 0;
-    if (fclose(file) != 0 || bytes == NULL || got != *length) {
+    if (fclose(file) != 0 || bytes == NULL || got != *length)
+    {
         fprintf(stderr, "bench: read error on %s\n", path);
         free(bytes);
         return NULL;
@@ -67,15 +71,18 @@ int main(int argc, char **argv)
     unsigned int max_points = 0, max_contours = 0;
     clock_t begin, finish;
     double mean_us = 0.0;
-    if (argc < 2 || argc > 4) {
+    if (argc < 2 || argc > 4)
+    {
         fprintf(stderr, "usage: %s FILE.mtf [repetitions 1..1000 [pixels 1..1024]]\n", argv[0]);
         return 2;
     }
-    if (argc >= 3 && !number(argv[2], 1000, &passes)) {
+    if (argc >= 3 && !number(argv[2], 1000, &passes))
+    {
         fprintf(stderr, "bench: repetitions must be an integer from 1 to 1000\n");
         return 2;
     }
-    if (argc == 4 && !number(argv[3], 1024, &px)) {
+    if (argc == 4 && !number(argv[3], 1024, &px))
+    {
         fprintf(stderr, "bench: size must be an integer from 1 to 1024\n");
         return 2;
     }
@@ -83,38 +90,46 @@ int main(int argc, char **argv)
     if (bytes == NULL)
         return 1;
     status = mtfont_open(&face, bytes, size);
-    if (status != MTFONT_OK) {
+    if (status != MTFONT_OK)
+    {
         fprintf(stderr, "bench: open %s failed (status %d)\n", argv[1], (int)status);
         free(bytes);
         return 1;
     }
     glyphs = face.glyph_count;
-    if (px) {
+    if (px)
+    {
         /* Reuse one output buffer so no allocation is timed. */
         capacity = 2048u * 2048u;
         pixels = malloc(capacity);
-        if (!pixels) {
+        if (!pixels)
+        {
             fprintf(stderr, "bench: cannot allocate pixel buffer\n");
             free(bytes);
             return 1;
         }
     }
     begin = clock();
-    for (pass = 0; pass < passes; ++pass) {
-        for (index = 0; index < glyphs; ++index) {
+    for (pass = 0; pass < passes; ++pass)
+    {
+        for (index = 0; index < glyphs; ++index)
+        {
             status = mtfont_decode(&face, index, &outline);
-            if (status != MTFONT_OK) {
+            if (status != MTFONT_OK)
+            {
                 fprintf(stderr, "bench: decode glyph %lu failed (status %d)\n",
                         (unsigned long)index, (int)status);
                 free(pixels);
                 free(bytes);
                 return 1;
             }
-            if (px) {
+            if (px)
+            {
                 mtfont_box_t box;
                 if (mtfont_measure(&face, &outline, (unsigned)px, &box) != MTFONT_OK ||
-                    mtfont_draw(&face, &outline, (unsigned)px, &raster, pixels, capacity,
-                                box.width) != MTFONT_OK) {
+                        mtfont_draw(&face, &outline, (unsigned)px, &raster, pixels, capacity,
+                                    box.width) != MTFONT_OK)
+                {
                     fprintf(stderr, "bench: raster failed for glyph %lu\n", (unsigned long)index);
                     free(pixels);
                     free(bytes);
@@ -123,7 +138,8 @@ int main(int argc, char **argv)
                 if (box.width * box.height > max_area)
                     max_area = box.width * box.height;
             }
-            if (pass == 0) {
+            if (pass == 0)
+            {
                 points += outline.point_count;
                 contours += outline.contour_count;
                 if (outline.point_count > max_points)
@@ -135,7 +151,8 @@ int main(int argc, char **argv)
     }
     finish = clock();
     free(pixels);
-    if (begin == (clock_t)-1 || finish == (clock_t)-1) {
+    if (begin == (clock_t) -1 || finish == (clock_t) -1)
+    {
         fprintf(stderr, "bench: clock failed\n");
         free(bytes);
         return 1;

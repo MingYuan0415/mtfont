@@ -45,8 +45,10 @@ static const lv_draw_buf_t *draw(lv_font_glyph_dsc_t *g, lv_draw_buf_t *scratch)
     CHECK(b && b->header.cf == LV_COLOR_FORMAT_A8);
     CHECK(b->header.w == g->box_w && b->header.h == g->box_h);
     CHECK(b->header.stride >= g->box_w);
-    for (unsigned y = 0; y < g->box_h; y++) {
-        for (unsigned x = 0; x < g->box_w; x++) {
+    for (unsigned y = 0; y < g->box_h; y++)
+    {
+        for (unsigned x = 0; x < g->box_w; x++)
+        {
             if (b->data[y * b->header.stride + x])
                 return b;
         }
@@ -87,7 +89,8 @@ static void check_cache(mtfont_lv_font_t *font)
     lv_font_glyph_release_draw_data(&a);
     const lv_draw_buf_t *cached = draw(&b, NULL);
     CHECK(b.entry != p && p->bitmap == first);
-    for (unsigned y = 0; y < b.box_h; y++) {
+    for (unsigned y = 0; y < b.box_h; y++)
+    {
         CHECK(!memcmp(buf->data + y * buf->header.stride, cached->data + y * cached->header.stride,
                       b.box_w));
     }
@@ -130,7 +133,8 @@ static void check_label(mtfont_lv_font_t *font)
     lv_refr_now(d);
     CHECK(flushes && ctx.pixel_bytes > 0);
     unsigned ink = 0;
-    for (size_t i = 0; i < sizeof framebuffer / sizeof framebuffer[0]; i++) {
+    for (size_t i = 0; i < sizeof framebuffer / sizeof framebuffer[0]; i++)
+    {
         if (framebuffer[i] & 0xffffff)
             ink++;
     }
@@ -158,7 +162,8 @@ int main(int argc, char **argv)
                                  .slot_count = 2,
                                  .pixel_budget = 12000,
                                  .lock = lock,
-                                 .lock_data = &depth};
+                                 .lock_data = &depth
+                                };
     CHECK(!mtfont_lv_init(&ctx, &config));
     config.unlock = unlock;
     CHECK(mtfont_lv_init(&ctx, &config));
@@ -170,7 +175,8 @@ int main(int argc, char **argv)
     check_label(&font);
 #endif
     const unsigned sizes[] = {20, 24, 30, 36, 56, 64, 96};
-    for (size_t i = 0; i < sizeof sizes / sizeof sizes[0]; i++) {
+    for (size_t i = 0; i < sizeof sizes / sizeof sizes[0]; i++)
+    {
         CHECK(mtfont_lv_bind(&font, &ctx, sizes[i]));
         lv_font_glyph_dsc_t g = describe(&font, 'A');
         draw(&g, NULL);

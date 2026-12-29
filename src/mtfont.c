@@ -5,10 +5,11 @@
 #include <string.h>
 
 #ifdef ESP_PLATFORM
-#include "esp_rom_crc.h"
+    #include "esp_rom_crc.h"
 #endif
 
-enum {
+enum
+{
     HEADER_SIZE = 64,
     RANGE_SIZE = 12,
     CDF_SIZE = 65 * 2,
@@ -18,7 +19,10 @@ enum {
     MAX_COORD = 16383
 };
 
-static uint16_t get16(const uint8_t *p) { return (uint16_t)(p[0] | ((uint16_t)p[1] << 8)); }
+static uint16_t get16(const uint8_t *p)
+{
+    return (uint16_t)(p[0] | ((uint16_t)p[1] << 8));
+}
 
 static int16_t signed16(const uint8_t *p)
 {
@@ -26,9 +30,15 @@ static int16_t signed16(const uint8_t *p)
     return (int16_t)(v >= 32768 ? v - 65536 : v);
 }
 
-static uint32_t get24(const uint8_t *p) { return get16(p) | ((uint32_t)p[2] << 16); }
+static uint32_t get24(const uint8_t *p)
+{
+    return get16(p) | ((uint32_t)p[2] << 16);
+}
 
-static uint32_t get32(const uint8_t *p) { return get24(p) | ((uint32_t)p[3] << 24); }
+static uint32_t get32(const uint8_t *p)
+{
+    return get24(p) | ((uint32_t)p[3] << 24);
+}
 
 static uint32_t crc32(const uint8_t *data, size_t n)
 {
@@ -38,9 +48,11 @@ static uint32_t crc32(const uint8_t *data, size_t n)
     return esp_rom_crc32_le(0, data, (uint32_t)n);
 #else
     uint32_t v = UINT32_MAX;
-    while (n--) {
+    while (n--)
+    {
         v ^= *data++;
-        for (int i = 0; i < 8; i++) {
+        for (int i = 0; i < 8; i++)
+        {
             v = (v >> 1) ^ ((v & 1u) ? UINT32_C(0xedb88320) : 0);
         }
     }
@@ -53,7 +65,8 @@ static bool valid_index(const uint8_t *p, uint32_t count, uint32_t size)
     uint32_t prev = get24(p);
     if (prev != 0)
         return false;
-    for (uint32_t i = 1; i <= count; i++) {
+    for (uint32_t i = 1; i <= count; i++)
+    {
         uint32_t next = get24(p + i * 3);
         if (next <= prev)
             return false;
@@ -66,10 +79,12 @@ static bool valid_ranges(const mtfont_face_t *face)
 {
     const uint8_t *p = face->bytes + face->ranges;
     uint32_t next = 0, first = 0;
-    for (uint32_t i = 0; i < face->range_count; i++, p += RANGE_SIZE) {
+    for (uint32_t i = 0; i < face->range_count; i++, p += RANGE_SIZE)
+    {
         uint32_t lo = get32(p), hi = get32(p + 4);
         if (lo < first || hi < lo || hi > 0x10ffff || get32(p + 8) != next ||
-            (lo <= 0xdfff && hi >= 0xd800)) {
+                (lo <= 0xdfff && hi >= 0xd800))
+        {
             return false;
         }
         next += hi - lo + 1;
@@ -80,10 +95,12 @@ static bool valid_ranges(const mtfont_face_t *face)
 
 static bool valid_cdfs(const uint8_t *p)
 {
-    for (int i = 0; i < MODEL_COUNT; i++, p += CDF_SIZE) {
+    for (int i = 0; i < MODEL_COUNT; i++, p += CDF_SIZE)
+    {
         if (get16(p) != 0 || get16(p + 128) != TOTAL)
             return false;
-        for (int j = 0; j < 128; j += 2) {
+        for (int j = 0; j < 128; j += 2)
+        {
             if (get16(p + j) > get16(p + j + 2))
                 return false;
         }
@@ -95,10 +112,14 @@ mtfont_status_t mtfont_open(mtfont_face_t *face, const void *bytes, size_t lengt
 {
     if (!face)
         return MTFONT_INVALID;
-    *face = (mtfont_face_t){0};
+    *face = (mtfont_face_t)
+    {
+        0
+    };
     const uint8_t *p = bytes;
     if (!p || length < HEADER_SIZE || memcmp(p, "MTF1", 4) || get32(p + 4) != length ||
-        get32(p + 8) != crc32(p + 12, length - 12)) {
+            get32(p + 8) != crc32(p + 12, length - 12))
+    {
         return MTFONT_INVALID;
     }
     mtfont_face_t f = {.bytes = p,
@@ -118,21 +139,24 @@ mtfont_status_t mtfont_open(mtfont_face_t *face, const void *bytes, size_t lengt
                        .index = get32(p + 48),
                        .shapes = get32(p + 52),
                        .records = get32(p + 56),
-                       .metadata = get32(p + 60)};
+                       .metadata = get32(p + 60)
+                      };
     /* Counts are bounded before doing offset arithmetic. */
     if (f.units < 16 || f.units > 16384 || f.grid < 16 || f.grid > 16384 || f.ascent <= f.descent ||
-        f.ascent - f.descent + f.line_gap <= 0 || !f.range_count || f.range_count > f.glyph_count ||
-        f.glyph_count > 0x110000 || f.template_count > (1u << 20) || f.ranges != HEADER_SIZE ||
-        f.models != f.ranges + f.range_count * RANGE_SIZE ||
-        f.templates != f.models + MODEL_COUNT * CDF_SIZE ||
-        f.index != f.templates + (f.template_count + 1) * 3 ||
-        f.shapes != f.index + (f.glyph_count + 1) * 3 || f.shapes > f.records ||
-        f.records > f.metadata || f.metadata > length) {
+            f.ascent - f.descent + f.line_gap <= 0 || !f.range_count || f.range_count > f.glyph_count ||
+            f.glyph_count > 0x110000 || f.template_count > (1u << 20) || f.ranges != HEADER_SIZE ||
+            f.models != f.ranges + f.range_count * RANGE_SIZE ||
+            f.templates != f.models + MODEL_COUNT * CDF_SIZE ||
+            f.index != f.templates + (f.template_count + 1) * 3 ||
+            f.shapes != f.index + (f.glyph_count + 1) * 3 || f.shapes > f.records ||
+            f.records > f.metadata || f.metadata > length)
+    {
         return MTFONT_INVALID;
     }
     if (!valid_ranges(&f) || !valid_cdfs(p + f.models) ||
-        !valid_index(p + f.templates, f.template_count, f.records - f.shapes) ||
-        !valid_index(p + f.index, f.glyph_count, f.metadata - f.records)) {
+            !valid_index(p + f.templates, f.template_count, f.records - f.shapes) ||
+            !valid_index(p + f.index, f.glyph_count, f.metadata - f.records))
+    {
         return MTFONT_INVALID;
     }
     *face = f;
@@ -144,15 +168,21 @@ mtfont_status_t mtfont_lookup(const mtfont_face_t *face, uint32_t codepoint, uin
     if (!face || !face->bytes || !index)
         return MTFONT_INVALID;
     uint32_t lo = 0, hi = face->range_count;
-    while (lo < hi) {
+    while (lo < hi)
+    {
         uint32_t mid = lo + (hi - lo) / 2;
         const uint8_t *p = face->bytes + face->ranges + mid * RANGE_SIZE;
         uint32_t first = get32(p);
-        if (codepoint < first) {
+        if (codepoint < first)
+        {
             hi = mid;
-        } else if (codepoint > get32(p + 4)) {
+        }
+        else if (codepoint > get32(p + 4))
+        {
             lo = mid + 1;
-        } else {
+        }
+        else
+        {
             *index = get32(p + 8) + codepoint - first;
             return MTFONT_OK;
         }
@@ -160,7 +190,8 @@ mtfont_status_t mtfont_lookup(const mtfont_face_t *face, uint32_t codepoint, uin
     return MTFONT_MISSING;
 }
 
-typedef struct {
+typedef struct
+{
     const uint8_t *next, *end, *models;
     uint32_t state;
     bool failed;
@@ -168,8 +199,10 @@ typedef struct {
 
 static void renormalize(reader_t *r)
 {
-    while (r->state < TOTAL) {
-        if (r->next == r->end) {
+    while (r->state < TOTAL)
+    {
+        if (r->next == r->end)
+        {
             r->failed = true;
             return;
         }
@@ -191,7 +224,8 @@ static uint32_t symbol(reader_t *r, unsigned model)
     uint32_t slot = r->state & (TOTAL - 1);
     /* Upper bound over the 64 lower endpoints, including zero-width cells. */
     unsigned lo = 0;
-    for (unsigned step = 32; step; step >>= 1) {
+    for (unsigned step = 32; step; step >>= 1)
+    {
         if (get16(table + 2 * (lo + step)) <= slot)
             lo += step;
     }
@@ -207,19 +241,24 @@ static int delta(reader_t *r, unsigned mode, const uint8_t **src, const uint8_t 
     if (!mode)
         return 0;
     const uint8_t *p = *src;
-    if (p == end) {
+    if (p == end)
+    {
         r->failed = true;
         return 0;
     }
     int v = *p++;
-    if (v == 128) {
-        if (end - p < 2) {
+    if (v == 128)
+    {
+        if (end - p < 2)
+        {
             r->failed = true;
             return 0;
         }
         v = signed16(p);
         p += 2;
-    } else if (v > 128) {
+    }
+    else if (v > 128)
+    {
         v -= 256;
     }
     *src = p;
@@ -227,10 +266,13 @@ static int delta(reader_t *r, unsigned mode, const uint8_t **src, const uint8_t 
         return v;
 
     uint32_t z = symbol(r, mode + 1);
-    if (z == 63) {
+    if (z == 63)
+    {
         z = bits(r, 9);
         z |= bits(r, 8) << 9;
-    } else if (mode > 6) {
+    }
+    else if (mode > 6)
+    {
         z = (z << (mode - 6)) | bits(r, mode - 6);
     }
     return v + ((z & 1) ? -1 - (int)(z >> 1) : (int)(z >> 1));
@@ -238,7 +280,8 @@ static int delta(reader_t *r, unsigned mode, const uint8_t **src, const uint8_t 
 
 static bool put_point(mtfont_outline_t *out, int x, int y, unsigned tag)
 {
-    if (x < -MAX_COORD || x > MAX_COORD || y < -MAX_COORD || y > MAX_COORD || tag > 2) {
+    if (x < -MAX_COORD || x > MAX_COORD || y < -MAX_COORD || y > MAX_COORD || tag > 2)
+    {
         return false;
     }
     unsigned i = out->point_count++;
@@ -269,13 +312,15 @@ static bool contour(const mtfont_face_t *face, reader_t *r, mtfont_outline_t *ou
     const uint8_t *tags = p + 2;
     unsigned tag_bytes = (n + 3) / 4;
     unsigned start = out->point_count;
-    if (start + (n ? n : 4) > MTFONT_MAX_POINTS || end - tags < (ptrdiff_t)tag_bytes) {
+    if (start + (n ? n : 4) > MTFONT_MAX_POINTS || end - tags < (ptrdiff_t)tag_bytes)
+    {
         return false;
     }
     p = tags + tag_bytes;
 
     int x = 0, y = 0;
-    for (unsigned i = 0; i < (n ? n : 2); i++) {
+    for (unsigned i = 0; i < (n ? n : 2); i++)
+    {
         if (p == end)
             return false;
         unsigned modes = *p++;
@@ -283,11 +328,14 @@ static bool contour(const mtfont_face_t *face, reader_t *r, mtfont_outline_t *ou
         int dy = delta(r, modes >> 4, &p, end);
         if (r->failed)
             return false;
-        if (!n && i == 1) {
+        if (!n && i == 1)
+        {
             if (!put_point(out, x + dx, y, 1) || !put_point(out, x + dx, y + dy, 1) ||
-                !put_point(out, x, y + dy, 1))
+                    !put_point(out, x, y + dy, 1))
                 return false;
-        } else {
+        }
+        else
+        {
             x += dx;
             y += dy;
             unsigned tag = n ? (tags[i / 4] >> (2 * (i % 4))) & 3u : 1u;
@@ -312,7 +360,8 @@ mtfont_status_t mtfont_decode(const mtfont_face_t *face, uint32_t index, mtfont_
         return MTFONT_INVALID;
     out->point_count = out->contour_count = 0;
     out->advance = face->default_advance;
-    if (p[2] & 0x10) {
+    if (p[2] & 0x10)
+    {
         if (end - p < 5)
             return MTFONT_INVALID;
         end -= 2;
@@ -324,7 +373,8 @@ mtfont_status_t mtfont_decode(const mtfont_face_t *face, uint32_t index, mtfont_
     unsigned count = symbol(&r, 0);
     if (count == 63)
         count = bits(&r, 8);
-    for (unsigned i = 0; i < count; i++) {
+    for (unsigned i = 0; i < count; i++)
+    {
         if (!contour(face, &r, out))
             return MTFONT_INVALID;
     }

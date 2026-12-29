@@ -10,11 +10,13 @@ extern "C" {
 #define MTFONT_RASTER_CELLS 2048
 
 /** One workspace per concurrent draw. Reusable across glyphs and sizes. */
-typedef struct {
+typedef struct
+{
     int32_t area[MTFONT_RASTER_CELLS];
 } mtfont_raster_t;
 
-typedef struct {
+typedef struct
+{
     int32_t left, top;
     uint32_t width, height, advance;
 } mtfont_box_t;

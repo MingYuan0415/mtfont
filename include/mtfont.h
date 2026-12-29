@@ -11,7 +11,8 @@ extern "C" {
 #define MTFONT_MAX_POINTS 1024
 #define MTFONT_MAX_CONTOURS 255
 
-typedef enum {
+typedef enum
+{
     MTFONT_OK = 0,
     MTFONT_MISSING,
     MTFONT_INVALID,
@@ -20,7 +21,8 @@ typedef enum {
 } mtfont_status_t;
 
 /** Immutable after successful open. The byte array stays owned by the caller. */
-typedef struct {
+typedef struct
+{
     const uint8_t *bytes;
     size_t length;
     uint16_t units, grid;
@@ -31,7 +33,8 @@ typedef struct {
 } mtfont_face_t;
 
 /** All points are in grid coordinates, positive Y up. Advance uses font units. */
-typedef struct {
+typedef struct
+{
     uint16_t advance, point_count, contour_count;
     int16_t x[MTFONT_MAX_POINTS], y[MTFONT_MAX_POINTS];
     uint8_t tags[MTFONT_MAX_POINTS];    /* 0 quadratic, 1 on-curve, 2 cubic */

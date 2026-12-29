@@ -9,14 +9,16 @@
 extern "C" {
 #endif
 
-typedef struct {
+typedef struct
+{
     lv_draw_buf_t *bitmap;
     mtfont_box_t box;
     uint32_t glyph, stamp, pins;
     unsigned px;
 } mtfont_lv_slot_t;
 
-typedef struct {
+typedef struct
+{
     const mtfont_face_t *face;
     mtfont_lv_slot_t *slots;
     size_t slot_count;
@@ -27,7 +29,8 @@ typedef struct {
     void *lock_data;
 } mtfont_lv_config_t;
 
-typedef struct {
+typedef struct
+{
     mtfont_lv_config_t config;
     size_t pixel_bytes;
     uint32_t clock;
@@ -38,7 +41,8 @@ typedef struct {
     mtfont_raster_t raster;
 } mtfont_lv_context_t;
 
-typedef struct {
+typedef struct
+{
     lv_font_t font;
     mtfont_lv_context_t *context;
     unsigned px;
