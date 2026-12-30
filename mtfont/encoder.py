@@ -6,7 +6,7 @@ from zlib import crc32
 
 from .ans import Encoder, cdf, guide
 from .blocks import indexed_blocks
-from .components import train_components
+from .components import stream_order, train_components
 from .model import (
     CDF,
     DIRECT_MODE,
@@ -127,8 +127,27 @@ def encode(
     target=48,
     metadata="",
     compact=True,
+    optimize=False,
+    fit_codes=(),
 ) -> bytes:
-    """Return a reproducible pack. No global state, input order or timestamps."""
+    """Optionally search for smaller templates or fit selected outlines."""
+    data, _ = build_pack(
+        metrics,
+        glyphs,
+        grid=grid,
+        target=target,
+        metadata=metadata,
+        compact=compact,
+        optimize=optimize,
+        fit_codes=fit_codes,
+    )
+    return data
+
+
+def build_pack(
+    metrics, glyphs, *, grid, target, metadata, compact=True, optimize=False, fit_codes=()
+):
+    """Return the pack and the fitted geometry for independent C verification."""
     if not compact:
         raise ValueError("only MTF2 output is supported")
     metrics.check()
@@ -137,9 +156,19 @@ def encode(
     codes = sorted(glyphs)
     ranges = b"".join(_ranges(codes))
     default = Counter(glyphs[cp].advance for cp in codes).most_common(1)[0][0]
+    plan = None
+    fit_codes = set(fit_codes).intersection(codes)
+    if optimize or fit_codes:
+        from .optimizer import Geometry, optimize_groups
+
+        plan = Geometry(glyphs, codes, metrics.units, grid, fit_codes)
+
     info, rows, tags = [], [], []
-    for cp in codes:
-        glyph = quantize(glyphs[cp], metrics.units, grid)
+    for i, cp in enumerate(codes):
+        if plan is None:
+            glyph = quantize(glyphs[cp], metrics.units, grid)
+        else:
+            glyph = plan.glyph(i, glyphs[cp].advance)
         try:
             glyph.check()
         except ValueError as exc:
@@ -149,7 +178,22 @@ def encode(
             kind, row = _features(contour)
             tags.append(kind)
             rows.append(row)
-    info, rows, predictors, ranks = train_components(info, tags, rows, target)
+    groups = train_components(info, tags, rows, target)
+    del rows
+    if plan is not None and groups:
+        optimized = optimize_groups(groups, tags, plan)
+        data = _serialize(metrics, grid, metadata, ranges, default, info, optimized)
+        if fit_codes:
+            return data, plan
+        # Rank and stream estimates can overcharge rare patterns. Keep the
+        # original encoding when the optimized cover costs more actual bytes.
+        original = _serialize(metrics, grid, metadata, ranges, default, info, groups)
+        return min((original, data), key=len), None
+    return _serialize(metrics, grid, metadata, ranges, default, info, groups), None
+
+
+def _serialize(metrics, grid, metadata, ranges, default, info, groups):
+    info, rows, predictors, ranks = stream_order(info, groups)
     if len(predictors) > MAX_TEMPLATES:
         raise ValueError("too many component predictors")
     tables = _models(info, rows, predictors, ranks)

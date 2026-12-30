@@ -57,11 +57,11 @@ def _place(
         ]
 
 
-def compare_bitmaps(a: Bitmap, b: Bitmap) -> Difference:
-    """Align two bitmaps to their union bounds and compute pixel differences."""
+def align_bitmaps(a: Bitmap, b: Bitmap) -> tuple[int, int, int, int, bytes, bytes]:
+    """Return the union box and two tightly packed A8 buffers."""
     boxes = [bitmap for bitmap in (a, b) if bitmap.width and bitmap.height]
     if not boxes:
-        return Difference(0, 0, 0, 0, b"", b"", b"", 0.0, 0)
+        return 0, 0, 0, 0, b"", b""
 
     left = min(box.left for box in boxes)
     right = max(box.left + box.width for box in boxes)
@@ -87,6 +87,12 @@ def compare_bitmaps(a: Bitmap, b: Bitmap) -> Difference:
         reference = bytes(reference_buffer)
         candidate = bytes(candidate_buffer)
 
+    return left, top, width, height, reference, candidate
+
+
+def compare_bitmaps(a: Bitmap, b: Bitmap) -> Difference:
+    """Align two bitmaps to their union bounds and compute pixel differences."""
+    left, top, width, height, reference, candidate = align_bitmaps(a, b)
     delta_buffer = bytearray(len(reference))
     total_delta = 0
     total_ink = 0

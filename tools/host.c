@@ -8,6 +8,7 @@
 #include <string.h>
 #include <limits.h>
 #include <stdlib.h>
+#include <math.h>
 
 typedef struct
 {
@@ -255,4 +256,59 @@ size_t mt_host_face_size(void)
 size_t mt_host_outline_size(void)
 {
     return sizeof(mtfont_outline_t);
+}
+
+/* Score all templates sharing the same tag sequence. Rows contain absolute
+ * coordinates, with implicit rectangle corners omitted. Fields contain the
+ * reference column (-1 for origin), prediction and residual model. */
+int mt_host_match(size_t rows, size_t width, size_t count, const int32_t *samples,
+                  const int32_t *fields, const double *prior, const double *rates,
+                  double *costs, int32_t *indices)
+{
+    if (!count || count > INT32_MAX || !width || width > 2 * MTFONT_MAX_POINTS)
+        return 1;
+    /* Validate metadata once so the inner loop only accumulates costs. */
+    for (size_t t = 0; t < count * width; ++t)
+    {
+        int32_t ref = fields[3 * t], guess = fields[3 * t + 1], mode = fields[3 * t + 2];
+        if (ref < -1 || (ref >= 0 && (size_t)ref >= t % width) || guess < -32768 ||
+                guess > 32767 || mode < 0 || mode > 15)
+            return 1;
+    }
+    for (size_t r = 0; r < rows; ++r)
+    {
+        double best = INFINITY, second = INFINITY;
+        int32_t bi = -1, si = -1;
+        for (int32_t p = 0; p < (int32_t)count; ++p)
+        {
+            double cost = prior[p];
+            const int32_t *s = samples + r * width;
+            const int32_t *f = fields + (size_t)p * width * 3;
+            /* Rates are nonnegative. Ascending indices break ties. */
+            for (size_t j = 0; j < width && cost < second; ++j)
+            {
+                int64_t base = f[3 * j] < 0 ? 0 : s[f[3 * j]];
+                int64_t d = (int64_t)s[j] - base - f[3 * j + 1];
+                int64_t k = d >= 0 ? 2 * d : -2 * d - 1;
+                cost += rates[f[3 * j + 2] * 1024 + (k > 1023 ? 1023 : k)];
+            }
+            if (cost < best)
+            {
+                second = best;
+                si = bi;
+                best = cost;
+                bi = p;
+            }
+            else if (cost < second)
+            {
+                second = cost;
+                si = p;
+            }
+        }
+        costs[2 * r] = best;
+        costs[2 * r + 1] = second;
+        indices[2 * r] = bi;
+        indices[2 * r + 1] = si;
+    }
+    return 0;
 }

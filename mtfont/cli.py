@@ -138,7 +138,7 @@ def analyze(args):
 
 
 def build(args):
-    from .encoder import encode
+    from .encoder import build_pack
 
     out = _destination(args.output, ".mtf", args.file, args.coverage_from, args.notice)
     with Source(args.file, args.weight) as src:
@@ -152,9 +152,15 @@ def build(args):
     if args.notice:
         meta["notice"] = args.notice.read_text(encoding="utf-8")
     grid = metrics.units if args.grid == "native" else int(args.grid)
-    data = encode(
+    fit_codes = set()
+    if args.fit_ranges is not None:
+        fit_codes = parse_ranges(args.fit_ranges).intersection(codes)
+        meta["fit_ranges"] = format_ranges(fit_codes)
+    data, plan = build_pack(
         metrics,
         glyphs,
+        optimize=args.optimize or args.fit_ranges is not None,
+        fit_codes=fit_codes,
         grid=grid,
         target=args.target,
         metadata=json.dumps(meta, ensure_ascii=False, sort_keys=True),
@@ -162,8 +168,13 @@ def build(args):
     p, native = Pack(data), NativePack(data)
     if codes != list(p.codes()) or metrics != p.metrics:
         raise ValueError("coverage or metrics changed")
-    for cp in codes:
-        if native.outline(cp).glyph() != quantize(glyphs[cp], metrics.units, grid):
+    for i, cp in enumerate(codes):
+        expected = (
+            plan.glyph(i, glyphs[cp].advance)
+            if cp in fit_codes and plan is not None
+            else quantize(glyphs[cp], metrics.units, grid)
+        )
+        if native.outline(cp).glyph() != expected:
             raise ValueError(f"round-trip mismatch at U+{cp:04X}")
     _write(out, data)
     return {**_stats(p), "sha256": hashlib.sha256(data).hexdigest(), "verified": len(codes)}
@@ -289,7 +300,9 @@ def render(args):
 def _selection(parser, coverage=True):
     group = parser.add_mutually_exclusive_group()
     if coverage:
-        group.add_argument("--coverage-from", type=Path, help="use only this font's Unicode map")
+        group.add_argument(
+            "--coverage-from", type=Path, help="use only this font's Unicode map"
+        )
     group.add_argument("--ranges", help="comma-separated hexadecimal intervals")
     group.add_argument("--text", help="use the scalars in this string")
 
@@ -321,6 +334,15 @@ def main(argv=None):
                 "--compact",
                 action="store_true",
                 help="accepted for existing scripts, builds always emit MTF2",
+            )
+            cmd.add_argument(
+                "--optimize",
+                action="store_true",
+                help="search for a smaller pack without changing quantized outlines",
+            )
+            cmd.add_argument(
+                "--fit-ranges",
+                help="allow lossy curve fitting in these hexadecimal intervals, implies --optimize",
             )
             cmd.add_argument("--target", type=int, default=48, help="predictor cluster size")
             cmd.add_argument("--notice", type=Path, help="embed UTF-8 font notice and license")

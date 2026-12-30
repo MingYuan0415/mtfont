@@ -14,20 +14,26 @@ from mtfont.cli import _destination, main
 from mtfont.decoder import Pack
 
 
-def synthetic_file(path, code=0x20001):
+def synthetic_file(path, code=0x20001, chain=False):
     from fontTools.fontBuilder import FontBuilder
     from fontTools.pens.t2CharStringPen import T2CharStringPen
     from fontTools.pens.ttGlyphPen import TTGlyphPen
 
     quadratic = path.suffix == ".ttf"
-    names = [".notdef", "blank", "curve"]
+    names = [".notdef", "blank", "curve"] + (["ascii"] if chain else [])
     fb = FontBuilder(1000, isTTF=quadratic)
     fb.setupGlyphOrder(names)
-    fb.setupCharacterMap({32: "blank", code: "curve"})
+    fb.setupCharacterMap({32: "blank", code: "curve"} | ({65: "ascii"} if chain else {}))
     outlines = {}
     for name in names:
         pen = TTGlyphPen(None) if quadratic else T2CharStringPen(600, None)
-        if name == "curve":
+        if chain and name in ("curve", "ascii"):
+            pen.moveTo((0, 0))
+            pen.qCurveTo((100, 1), (200, 2), (300, 1), (400, 0))
+            pen.lineTo((400, 400))
+            pen.lineTo((0, 400))
+            pen.closePath()
+        elif name == "curve":
             pen.moveTo((0, 0))
             if quadratic:
                 pen.qCurveTo((250, 700), (500, 0))
@@ -163,3 +169,46 @@ class PipelineTest(unittest.TestCase):
                 main(list(map(str, ["build", src, "--coverage-from", ref, "-o", dest])))
             self.assertIn("U+20002", err.getvalue())
             self.assertEqual(dest.read_bytes(), b"preserve")
+
+    def test_fit_ranges_only_fits_selected_glyph(self):
+        def points(pack, cp):
+            return [pt for contour in pack.glyph(cp).contours for pt in contour]
+
+        def bounds(pack, cp):
+            pts = points(pack, cp)
+            xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+            return min(xs), min(ys), max(xs), max(ys)
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            src = root / "chain.ttf"
+            synthetic_file(src, code=0x4E00, chain=True)
+            packs = {}
+            for label, flags in [
+                ("default", []),
+                ("optimize", ["--optimize"]),
+                ("fit", ["--fit-ranges", "U+4E00-U+9FFF"]),
+            ]:
+                out = root / (label + ".mtf")
+                stats = self.run_json("build", src, "--grid", "320", *flags, "-o", out)
+                self.assertEqual(stats["format"], "MTF2")
+                self.assertEqual(stats["characters"], 3)
+                self.assertEqual(self.run_json("verify", out)["verified"], 3)
+                self.assertEqual(self.run_json("inspect", out)["characters"], 3)
+                packs[label] = Pack(out.read_bytes())
+
+            for label, pack in packs.items():
+                self.assertEqual(list(pack.codes()), [32, 65, 0x4E00])
+                meta = json.loads(pack.metadata)
+                self.assertEqual("fit_ranges" in meta, label == "fit")
+                if label == "fit":
+                    self.assertEqual(meta["fit_ranges"], "U+4E00")
+
+            base, fitted = packs["default"], packs["fit"]
+            self.assertEqual(fitted.glyph(0x4E00).advance, base.glyph(0x4E00).advance)
+            self.assertLess(len(points(fitted, 0x4E00)), len(points(base, 0x4E00)))
+            self.assertEqual(bounds(fitted, 0x4E00), bounds(base, 0x4E00))
+            for cp in base.codes():
+                self.assertEqual(packs["optimize"].glyph(cp), base.glyph(cp))
+                if cp != 0x4E00:
+                    self.assertEqual(fitted.glyph(cp), base.glyph(cp))

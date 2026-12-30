@@ -119,3 +119,43 @@ class CompactTest(unittest.TestCase):
         for x in (-16383, -65, -64, 158, 159, 414, 415, 16383):
             with self.subTest(x=x):
                 self.check_both({42: Glyph(255, (((x, 0, 1),),))}, compact=True)
+
+    def test_optimizer_lossless_deterministic_and_bounded(self):
+        if not os.environ.get("MTFONT_HOST_LIB"):
+            self.skipTest("MTFONT_HOST_LIB unset")
+
+        def rect(x, y, w, h):
+            return ((x, y, 1), (x + w, y, 1), (x + w, y + h, 1), (x, y + h, 1))
+
+        pts = tuple(
+            (((i * 37) % 301) - 150, ((i * 53) % 281) - 140, i & 1) for i in range(1024)
+        )
+        shapes = {
+            32: Glyph(0, ()),
+            0x20000: Glyph(65535, (pts,)),
+            0x1F600: Glyph(
+                513,
+                tuple(rect(i % 9, i // 9, 3 + i % 17, 2 + i % 11) for i in range(255)),
+            ),
+            65: Glyph(
+                300, (rect(-16383, -16383, 32766, 414), rect(-415, -16383, 159, 32766))
+            ),
+            66: Glyph(640, (rect(-16383, -5, 32766, 13), rect(-64, 0, 159, 3))),
+            0x10FFFF: Glyph(
+                1024, (rect(158, -16383, 256, 16383), rect(415, 0, 65, 414))
+            ),
+        }
+        base = encode(METRICS, shapes, grid=256, compact=True, target=4, optimize=False)
+        raw, _ = self.check_both(shapes, compact=True, target=4, optimize=True)
+        self.assertLessEqual(len(raw), len(base))
+        self.assertEqual(
+            raw,
+            encode(
+                METRICS,
+                dict(reversed(list(shapes.items()))),
+                grid=256,
+                compact=True,
+                target=4,
+                optimize=True,
+            ),
+        )

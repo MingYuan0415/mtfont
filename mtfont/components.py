@@ -120,24 +120,35 @@ def _runs(tags, lengths, starts, values, target):
 
 
 def _predict(seq, rows):
-    """Choose an independent, already emitted reference for each axis."""
-    n, width = rows.shape
-    points = rows.reshape(n, -1, 2).copy()
-    # Index zero denotes the origin. Rectangles emit four physical points but
-    # only the first and the diagonally opposite point are explicit here.
-    physical = [0]
-    base = np.arange(width // 2)
-    first = count = 0
+    points = rows.reshape(len(rows), -1, 2).copy()
+    first = 0
     for tag in seq:
         stop = first + (len(tag) or 2)
-        base[first] = 0
         if first:
             points[:, first] += points[:, 0]
-        points[:, first:stop] = np.cumsum(points[:, first:stop], axis=1)
-        physical.extend(count + j + 1 for j in (range(len(tag)) if tag else (0, 2)))
-        count += len(tag) or 4
+        np.cumsum(points[:, first:stop], axis=1, out=points[:, first:stop])
         first = stop
+    return predict_points(seq, points)
 
+
+def layout(seq):
+    """Return physical point numbers and default references, both one-based."""
+    # Index zero denotes the origin. Only opposite corners of rectangles
+    # occupy columns, though the decoder expands them to four physical points.
+    physical, base = [0], []
+    count = 0
+    for tag in seq:
+        for j in range(len(tag)) if tag else (0, 2):
+            base.append(len(base) if j else 0)
+            physical.append(count + j + 1)
+        count += len(tag) or 4
+    return np.asarray(physical), np.asarray(base)
+
+
+def predict_points(seq, points):
+    """Choose an independent, already emitted reference for each axis."""
+    n, width = len(points), points.shape[1] * 2
+    physical, base = layout(seq)
     coords = np.zeros((n, width // 2 + 1, 2), dtype=np.int32)
     coords[:, 1:] = points
     refs = np.repeat(base[:, None], 2, axis=1)
@@ -157,15 +168,13 @@ def _predict(seq, rows):
         cost += 8 * custom[:, :, None]
         cost += 8 * ((offset < SHORT_MIN) | (offset > MEDIUM_MIN - 1))
         cost += 8 * ((offset < SHORT_MIN) | (offset > MEDIUM_MAX))
-        invalid = (source[None, :] > source[:, None]) | (
-            custom & (np.asarray(physical[:-1]) > _MAX_ANCHOR)
-        )
+        invalid = (source[None, :] > source[:, None]) | (custom & (physical[:-1] > _MAX_ANCHOR))
         cost[invalid] = np.inf
         refs = cost.argmin(axis=1)
     deltas = (points - coords[:, refs, [0, 1]]).reshape(n, width)
     # -1 means the usual origin or preceding point. Explicit zero offsets still
     # need a prediction byte when their base is overridden.
-    anchors = np.where(refs == base[:, None], -1, np.asarray(physical)[refs])
+    anchors = np.where(refs == base[:, None], -1, physical[refs])
     pred = predictor(seq, deltas, anchors.ravel().tolist())
     for j, ref in enumerate(pred.anchors):
         if ref >= 0 and pred.modes[j] == 0:
@@ -236,25 +245,18 @@ def _fit(columns):
 
 
 def train_components(info, tags, rows, target):
-    """Return components in stream order and predictors in frequency order."""
+    """Train predictors on an initial non-overlapping set of components."""
     starts = np.r_[0, np.cumsum(list(map(len, rows)), dtype=np.int64)]
     values = np.fromiter(chain.from_iterable(rows), dtype=np.int32, count=starts[-1])
     runs = _runs(tags, [count for _, count in info], starts, values, target)
     parts = defaultdict(list)
-    counts = []
     cursor = 0
-    for advance, count in info:
-        stop = cursor + count
-        n = 0
-        while cursor < stop:
-            width = int(runs[cursor])
-            parts[tuple(tags[cursor : cursor + width])].append(cursor)
-            cursor += width
-            n += 1
-        counts.append((advance, n))
+    while cursor < len(tags):
+        width = int(runs[cursor])
+        parts[tuple(tags[cursor : cursor + width])].append(cursor)
+        cursor += width
 
     grouped = []
-    transformed = [None] * len(tags)
     for seq, ids in parts.items():
         ids = np.asarray(ids)
         data = _matrix(seq, ids, starts, values)
@@ -265,19 +267,33 @@ def train_components(info, tags, rows, target):
             limit *= 2
         for part in refine(data, limit):
             predictor, samples = _predict(seq, data[part])
-            indexes = ids[part].tolist()
-            grouped.append((predictor, indexes, samples))
-            for i, row in zip(indexes, samples.tolist()):
-                transformed[i] = row
+            grouped.append((predictor, ids[part], samples))
+    return fit_groups(grouped)
+
+
+def fit_groups(grouped):
     _fit((p, samples) for p, _, samples in grouped)
     grouped.sort(key=lambda item: -len(item[1]))
-    ranks = [None] * len(tags)
-    for rank, (_, ids, _) in enumerate(grouped):
-        for i in ids:
+    return grouped
+
+
+def stream_order(info, grouped):
+    """Rank templates by frequency, restoring each glyph's contour order."""
+    rows = [None] * sum(n for _, n in info)
+    ranks = [None] * len(rows)
+    for rank, (_, ids, samples) in enumerate(grouped):
+        for i, row in zip(ids.tolist(), samples.tolist()):
+            rows[i] = row
             ranks[i] = rank
+    counts = []
+    cursor = 0
+    for advance, n in info:
+        count = sum(v is not None for v in ranks[cursor : cursor + n])
+        counts.append((advance, count))
+        cursor += n
     return (
         counts,
-        [v for v in transformed if v is not None],
+        [v for v in rows if v is not None],
         [p for p, _, _ in grouped],
         [r for r in ranks if r is not None],
     )
