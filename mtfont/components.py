@@ -13,7 +13,7 @@ from scipy.spatial import cKDTree
 from .ans import SCALE, cdf
 from .model import (
     ANCHOR_FIRST,
-    COMPACT_DIRECT,
+    DIRECT_MODE,
     MEDIUM,
     MEDIUM_MAX,
     MEDIUM_MIN,
@@ -163,11 +163,10 @@ def _predict(seq, rows):
         cost[invalid] = np.inf
         refs = cost.argmin(axis=1)
     deltas = (points - coords[:, refs, [0, 1]]).reshape(n, width)
-    pred = predictor(seq, deltas, compact=True)
     # -1 means the usual origin or preceding point. Explicit zero offsets still
     # need a prediction byte when their base is overridden.
     anchors = np.where(refs == base[:, None], -1, np.asarray(physical)[refs])
-    pred.anchors = anchors.ravel().tolist()
+    pred = predictor(seq, deltas, anchors.ravel().tolist())
     for j, ref in enumerate(pred.anchors):
         if ref >= 0 and pred.modes[j] == 0:
             pred.modes[j] = 15
@@ -200,7 +199,7 @@ def _fit(columns):
 
     def symbols(mode, error):
         z = (error << 1) ^ (error >> 31)
-        shift = np.maximum(0, mode - COMPACT_DIRECT)
+        shift = np.maximum(0, mode - DIRECT_MODE)
         high = np.minimum(63, z >> shift)
         return 64 * mode + high, np.where(high == 63, 17, shift)
 

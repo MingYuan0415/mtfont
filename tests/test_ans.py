@@ -20,7 +20,7 @@ class AnsTests(unittest.TestCase):
         enc.bits(1, 1)
         enc.symbol(table, 0)
         enc.symbol(table, 0)
-        self.assertEqual(enc.finish(), bytes.fromhex("00 20 00 00 00 01"))
+        self.assertEqual(enc.finish(), bytes.fromhex("00 20 00 00 01"))
         dec = Decoder(enc.finish())
         self.assertEqual([dec.symbol(table), dec.symbol(table), dec.bits(1)], [0, 0, 1])
         dec.finish()
@@ -34,17 +34,17 @@ class AnsTests(unittest.TestCase):
         ]:
             enc = Encoder()
             enc.state = state
-            raw = enc.finish(compact=True)
+            raw = enc.finish()
             self.assertEqual(raw, bytes.fromhex(hex_bytes))
-            dec = Decoder(raw, compact=True)
+            dec = Decoder(raw)
             self.assertEqual(dec.state, state)
             self.assertEqual(dec.pos, len(raw))
         for hex_bytes in ["", "80", "7f 00 00", "80 00", "00 80"]:
             with self.assertRaises(ValueError):
-                Decoder(bytes.fromhex(hex_bytes), compact=True)
+                Decoder(bytes.fromhex(hex_bytes))
 
     def test_invalid(self):
-        for raw in ("", "00 10", "ff 0f 00", "00 00 10", "00 10 00 ff", "01 10 00"):
+        for raw in ("", "00", "ff 0f 00", "00 00 10", "00 10 00 ff", "01 10"):
             with self.assertRaises(ValueError):
                 Decoder(bytes.fromhex(raw)).finish()
         with self.assertRaises(ValueError):
@@ -52,7 +52,7 @@ class AnsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             Encoder().symbol((2, 1), 0)
         with self.assertRaises(ValueError):
-            Decoder(bytes.fromhex("00 10 00")).bits(12)
+            Decoder(bytes.fromhex("00 10")).bits(12)
 
     def test_mixed_fields(self):
         rng = random.Random(7)

@@ -9,9 +9,8 @@ from .blocks import BLOCK_SIZE, block_spans
 from .model import (
     ANCHOR_FIRST,
     CDF,
-    COMPACT_DIRECT,
+    DIRECT_MODE,
     HEADER,
-    LEGACY_DIRECT,
     MAX_CONTOURS,
     MAX_POINTS,
     MAX_TEMPLATES,
@@ -26,7 +25,7 @@ from .model import (
 )
 
 
-def _predictor(data, compact):
+def _predictor(data):
     pos = points = 0
     contours = []
 
@@ -38,7 +37,7 @@ def _predictor(data, compact):
         return data[pos - 1]
 
     while pos < len(data):
-        n = byte() if compact else 255
+        n = byte()
         if n == 255:
             n = byte() | byte() << 8
         if points + (n or 4) > MAX_POINTS or len(contours) >= MAX_CONTOURS:
@@ -54,28 +53,24 @@ def _predictor(data, compact):
                 anchor, v = -1, 0
                 if m:
                     v = byte()
-                    if compact and ANCHOR_FIRST <= v < MEDIUM:
+                    if ANCHOR_FIRST <= v < MEDIUM:
                         anchor = v - ANCHOR_FIRST
                         v = byte()
                         if anchor > points + i or ANCHOR_FIRST <= v < MEDIUM:
                             raise ValueError("invalid coordinate anchor")
-                    if v == (WIDE if compact else 128):
+                    if v == WIDE:
                         v = byte() | byte() << 8
                         if v >= 32768:
                             v -= 65536
-                    elif compact:
+                    else:
                         v = MEDIUM_MIN + byte() if v == MEDIUM else v + SHORT_MIN
-                    elif v > 128:
-                        v -= 256
                 values.append((m, v, anchor))
         contours.append((tags, values))
         points += n or 4
-        if not compact and pos != len(data):
-            raise ValueError("incorrect template encoding")
     return contours
 
 
-def _component(template, stream, tables, direct):
+def _component(template, stream, tables):
     """Resolve anchors against this component only. Point zero is the origin."""
     points = [(0, 0)]
     for tags, values in template:
@@ -89,8 +84,8 @@ def _component(template, stream, tables, direct):
                 z = stream.symbol(tables[mode + 1])
                 if z == 63:
                     z = stream.bits(9) | (stream.bits(8) << 9)
-                elif mode > direct:
-                    z = (z << (mode - direct)) | stream.bits(mode - direct)
+                elif mode > DIRECT_MODE:
+                    z = (z << (mode - DIRECT_MODE)) | stream.bits(mode - DIRECT_MODE)
                 guess += (z >> 1) ^ -(z & 1)
             xy[axis] += guess
             if axis:
@@ -138,12 +133,10 @@ class Pack:
             records,
             meta,
         ) = HEADER.unpack_from(data)
-        if magic not in (b"MTF1", b"MTF2") or size != len(data):
-            raise ValueError("not an MTFont pack or inconsistent file length")
+        if magic != b"MTF2" or size != len(data):
+            raise ValueError("expected an MTF2 pack with a matching file length")
         self.format = magic.decode("ascii")
-        compact = magic == b"MTF2"
-        self.direct = COMPACT_DIRECT if compact else LEGACY_DIRECT
-        blocks = (self.count + BLOCK_SIZE - 1) // BLOCK_SIZE if compact else self.count
+        blocks = (self.count + BLOCK_SIZE - 1) // BLOCK_SIZE
         cdf_end = co + MODELS * CDF.size
         data = memoryview(data)
         if checksum != crc32(data[12:]):
@@ -156,7 +149,7 @@ class Pack:
             or nt > MAX_TEMPLATES
             or ro != HEADER.size
             or co != ro + nr * RANGE.size
-            or pi != cdf_end + (128 * MODELS if compact else 0)
+            or pi != cdf_end + 128 * MODELS
             or gi != pi + (nt + 1) * 3
             or shapes != gi + (blocks + 1) * 3
             or not shapes <= records <= meta <= size
@@ -180,19 +173,15 @@ class Pack:
         for t in self.tables:
             if t[0] or t[-1] != TOTAL or tuple(sorted(t)) != t:
                 raise ValueError("invalid frequency model")
-        if compact and data[cdf_end:pi] != b"".join(guide(t) for t in self.tables):
+        if data[cdf_end:pi] != b"".join(guide(t) for t in self.tables):
             raise ValueError("invalid frequency guide")
         po = _offsets(data[pi:gi], records - shapes)
         self.templates = [
-            _predictor(data[shapes + a : shapes + b], compact)
+            _predictor(data[shapes + a : shapes + b])
             for a, b in itertools.pairwise(po)
         ]
         self.data = data[records:meta]
-        if compact:
-            self.spans = block_spans(data[gi:shapes], self.data, self.count)
-        else:
-            self.index = _offsets(data[gi:shapes], meta - records)
-            self.spans = list(zip(self.index, self.index[1:]))
+        self.spans = block_spans(data[gi:shapes], self.data, self.count)
         self.metadata = bytes(data[meta:]).decode("utf-8")
         self.sizes = {
             "index": shapes,
@@ -216,16 +205,16 @@ class Pack:
         i = self.lookup(cp)
         start, end = self.spans[i]
         data = bytearray(self.data[start:end])
-        compact = self.format == "MTF2"
-        pos, flag = (1, 0x80) if compact else (2, 0x10)
-        if len(data) <= pos:
+        if len(data) < 2:
             raise ValueError("truncated glyph")
         advance = self.default
-        if data[pos] & flag:
-            data[pos] ^= flag
+        if data[1] & 0x80:
+            if len(data) < 4:
+                raise ValueError("truncated advance")
+            data[1] ^= 0x80
             advance = int.from_bytes(data[-2:], "little")
             del data[-2:]
-        stream = Decoder(data, compact=compact)
+        stream = Decoder(data)
         n = stream.symbol(self.tables[0])
         if n == 63:
             n = stream.bits(8)
@@ -243,7 +232,7 @@ class Pack:
             rank = (1 << width) + rest - 1
             if rank >= len(self.templates):
                 raise ValueError("unknown template")
-            for contour in _component(self.templates[rank], stream, self.tables, self.direct):
+            for contour in _component(self.templates[rank], stream, self.tables):
                 count += len(contour)
                 if count > MAX_POINTS or len(contours) >= MAX_CONTOURS:
                     raise ValueError("too many points or contours")

@@ -4,7 +4,7 @@ from zlib import crc32
 
 from mtfont.decoder import Pack
 from mtfont.encoder import encode
-from mtfont.model import HEADER, Glyph, Metrics
+from mtfont.model import CDF, HEADER, RANGE, Glyph, Metrics
 from mtfont.native import NativePack
 
 METRICS = Metrics(256, 200, -50, 0)
@@ -40,17 +40,12 @@ class InvalidPackTests(unittest.TestCase):
     def setUpClass(cls):
         raw = encode(METRICS, {65: A, 67: EMPTY})
         cls.raw = raw
-        pack = Pack(raw)
-        assert pack.glyph(65) == A and pack.glyph(67) == EMPTY
-        (_, _, _, _, _, _, _, _, _, count, _, _, ro, co, pi, gi, shapes, records, _) = (
-            HEADER.unpack_from(raw)
-        )
-        offs = [
-            int.from_bytes(raw[gi + 3 * i : gi + 3 * i + 3], "little") for i in range(count + 1)
-        ]
-        cpos = records + offs[1]
-        assert offs[2] - offs[1] == 3
-        tlen = int.from_bytes(raw[shapes : shapes + 2], "little")
+        ro, co, pi, gi, shapes, records, meta = HEADER.unpack_from(raw)[-7:]
+        # Both glyphs fit in one narrow block. Skip its length table and A.
+        assert records + 2 + raw[records] + raw[records + 1] == meta
+        cpos = records + 2 + raw[records]
+        tlen = raw[shapes]
+        assert tlen < 255
         cases = []
 
         def add(name, data, cp=65):
@@ -73,12 +68,39 @@ class InvalidPackTests(unittest.TestCase):
         add("bad cdf", patch(raw, co, (1).to_bytes(2, "little")))
         add("non-increasing glyph offsets", patch(raw, gi + 3, b"\0\0\0"))
         add("non-increasing template offsets", patch(raw, pi + 3, bytes(3)))
-        add("unpaired cubic tag", patch(raw, shapes + 2, raw[shapes + 2] ^ 12))
-        add("template tag 3", patch(raw, shapes + 2, raw[shapes + 2] | 3))
-        add("wrong template length", patch(raw, shapes, (tlen + 1).to_bytes(2, "little")))
-        add("reserved state high bit", patch(raw, cpos + 2, raw[cpos + 2] | 0x80), 67)
-        add("truncated advance flag", patch(raw, cpos + 2, raw[cpos + 2] | 0x10), 67)
+        add("unpaired cubic tag", patch(raw, shapes + 1, raw[shapes + 1] ^ 12))
+        add("template tag 3", patch(raw, shapes + 1, raw[shapes + 1] | 3))
+        add("wrong template length", patch(raw, shapes, tlen + 1))
+        add("invalid initial prefix", patch(raw, cpos, (127).to_bytes(2, "little")), 67)
+        prefix = int.from_bytes(raw[cpos : cpos + 2], "little")
+        add("truncated advance flag", patch(raw, cpos, (prefix | 0x8000).to_bytes(2, "little")), 67)
         cls.cases = cases
+
+    def test_default_roundtrip(self):
+        pack = Pack(self.raw)
+        self.assertEqual(pack.format, "MTF2")
+        self.assertEqual(pack.glyph(65), A)
+        self.assertEqual(pack.glyph(67), EMPTY)
+        if os.environ.get("MTFONT_HOST_LIB"):
+            native = NativePack(self.raw)
+            self.assertEqual(native.outline(65).glyph(), A)
+            self.assertEqual(native.outline(67).glyph(), EMPTY)
+
+    def test_non_mtf2_rejected_at_open(self):
+        # A valid MTF1 space with no contours. Changing the magic on an
+        # MTF2 pack alone would also fail the old reader's layout checks.
+        header = HEADER.pack(
+            b"MTF1", 2168, 0, 256, 256, 200, -50, 0, 200, 1, 1, 0,
+            64, 76, 2156, 2159, 2165, 2165, 2168,
+        )
+        tables = CDF.pack(0, *([4096] * 64)) * 16
+        offsets_and_space = bytes.fromhex("00 00 00 00 00 00 03 00 00 00 10 00")
+        legacy = recrc(header + RANGE.pack(32, 32, 0) + tables + offsets_and_space)
+        readers = (Pack, NativePack) if os.environ.get("MTFONT_HOST_LIB") else (Pack,)
+        for data in (legacy, patch(self.raw, 0, b"MTF1"), patch(self.raw, 0, b"MTF9")):
+            for reader in readers:
+                with self.subTest(magic=data[:4], reader=reader), self.assertRaises(ValueError):
+                    reader(data)
 
     def test_python_rejections(self):
         for name, data, cp in self.cases:

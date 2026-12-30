@@ -36,17 +36,15 @@ class Predictor:
     tags: tuple[bytes, ...]
     center: list[int]
     modes: list[int]
-    anchors: list[int] | None = None
+    anchors: list[int]
 
     def serialize(self):
-        compact = self.anchors is not None
         out = bytearray()
         pos = 0
         for tags in self.tags:
             n = len(tags)
-            if compact:
-                out.append(min(n, 255))
-            if not compact or n >= 255:
+            out.append(min(n, 255))
+            if n >= 255:
                 out.extend(pack("<H", n))
             for start in range(0, n, 4):
                 out.append(sum(t << (2 * i) for i, t in enumerate(tags[start : start + 4])))
@@ -56,37 +54,28 @@ class Predictor:
                     if not self.modes[k]:
                         continue
                     v = self.center[k]
-                    if compact:
-                        if self.anchors[k] >= 0:
-                            out.append(ANCHOR_FIRST + self.anchors[k])
-                        if SHORT_MIN <= v < MEDIUM_MIN:
-                            out.append(v - SHORT_MIN)
-                        elif MEDIUM_MIN <= v <= MEDIUM_MAX:
-                            out.extend((MEDIUM, v - MEDIUM_MIN))
-                        else:
-                            out.extend(pack("<Bh", WIDE, v))
-                    elif -127 <= v <= 127:
-                        out.append(v & 255)
+                    if self.anchors[k] >= 0:
+                        out.append(ANCHOR_FIRST + self.anchors[k])
+                    if SHORT_MIN <= v < MEDIUM_MIN:
+                        out.append(v - SHORT_MIN)
+                    elif MEDIUM_MIN <= v <= MEDIUM_MAX:
+                        out.extend((MEDIUM, v - MEDIUM_MIN))
                     else:
-                        out.extend(pack("<Bh", 128, v))
+                        out.extend(pack("<Bh", WIDE, v))
                 pos += 2
         return out
 
 
-def predictor(tags, points, *, compact=False):
+def predictor(tags, points, anchors):
     center = np.rint(np.median(points, axis=0)).astype(np.int32)
     mad = np.abs(points - center).mean(axis=0)
     # Code zero-cost constants separately. Spread chooses a shared residual model.
     spread = np.log2(np.maximum(mad, 0.125))
-    if compact:
-        # More modes for small residuals. A one-step change in the prediction
-        # is especially valuable when most observations are one unit apart.
-        modes = np.rint(np.where(spread < 1, 1.8 * spread + 6.4, spread + 8))
-    else:
-        modes = np.rint(spread) + 4
+    # Use more modes for residuals close to zero.
+    modes = np.rint(np.where(spread < 1, 1.8 * spread + 6.4, spread + 8))
     modes = np.clip(modes, 1, 14)
     modes = np.where(mad == 0, np.where(center == 0, 0, 15), modes)
-    return Predictor(tags, center.tolist(), modes.astype(np.int32).tolist())
+    return Predictor(tags, center.tolist(), modes.astype(np.int32).tolist(), anchors)
 
 
 def parts_by_label(labels):

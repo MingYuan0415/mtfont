@@ -41,7 +41,7 @@ typedef struct
     uint16_t ends[MTFONT_MAX_CONTOURS]; /* inclusive */
 } mtfont_outline_t;
 
-/** Verify the CRC, layout, character ranges, CDFs and record boundaries.
+/** Open an MTF2 pack. Check the CRC, layout, ranges, CDFs and record boundaries.
  * The mapping must remain valid and unmodified until after the last read.
  * Individual glyph programs are validated on access. No allocation. */
 mtfont_status_t mtfont_open(mtfont_face_t *face, const void *bytes, size_t length);

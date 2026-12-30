@@ -22,9 +22,8 @@ def main():
         shapes[0x400 + 2 * i] = Glyph(x + 24, (((0, 0, 1), (x, 0, 1), (x, y, 1), (0, y, 1)),))
     with TemporaryDirectory() as directory:
         path = Path(directory) / "shapes.mtf"
-        for compact in (False, True):
-            path.write_bytes(encode(Metrics(256, 208, -48, 0), shapes, compact=compact))
-            subprocess.run([sys.argv[1], path], check=True)
+        path.write_bytes(encode(Metrics(256, 208, -48, 0), shapes))
+        subprocess.run([sys.argv[1], path], check=True)
 
 
 if __name__ == "__main__":

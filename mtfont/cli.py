@@ -87,7 +87,7 @@ def _requested(args, available):
 def inspect(args):
     with args.file.open("rb") as f:
         magic = f.read(4)
-    if magic in (b"MTF1", b"MTF2"):
+    if magic.startswith(b"MTF"):
         if args.weight is not None:
             raise ValueError("weight is fixed in an MTFont pack")
         p = Pack(args.file.read_bytes())
@@ -157,7 +157,6 @@ def build(args):
         glyphs,
         grid=grid,
         target=args.target,
-        compact=args.compact,
         metadata=json.dumps(meta, ensure_ascii=False, sort_keys=True),
     )
     p, native = Pack(data), NativePack(data)
@@ -321,7 +320,7 @@ def main(argv=None):
             cmd.add_argument(
                 "--compact",
                 action="store_true",
-                help="encode MTF2 components and block indexes",
+                help="accepted for existing scripts, builds always emit MTF2",
             )
             cmd.add_argument("--target", type=int, default=48, help="predictor cluster size")
             cmd.add_argument("--notice", type=Path, help="embed UTF-8 font notice and license")

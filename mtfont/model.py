@@ -8,8 +8,7 @@ RANGE = Struct("<III")
 CDF = Struct("<65H")
 MODELS = 16
 # Modes above this number carry additional raw bits per residual.
-LEGACY_DIRECT = 6
-COMPACT_DIRECT = 10
+DIRECT_MODE = 10
 
 # MTF2 reserves 31 anchor prefixes and two escapes above the short guesses.
 ANCHOR_FIRST = 223

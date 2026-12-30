@@ -18,6 +18,8 @@ enum
     MEDIUM = 254,
     WIDE = 255,
     BIAS = 64,
+    DIRECT_MODE = 10,
+    ADVANCE_FLAG = 0x8000,
     SCALE = 12,
     TOTAL = 1 << SCALE,
     MAX_COORD = 16383
@@ -97,7 +99,7 @@ static bool valid_ranges(const mtfont_face_t *face)
     return next == face->glyph_count;
 }
 
-static bool valid_cdfs(const uint8_t *p, bool compact)
+static bool valid_cdfs(const uint8_t *p)
 {
     const uint8_t *guide = p + MODEL_COUNT * CDF_SIZE;
     for (int i = 0; i < MODEL_COUNT; i++, p += CDF_SIZE)
@@ -109,15 +111,12 @@ static bool valid_cdfs(const uint8_t *p, bool compact)
             if (get16(p + j) > get16(p + j + 2))
                 return false;
         }
-        if (compact)
+        for (unsigned j = 0; j < GUIDE_SIZE; j++)
         {
-            for (unsigned j = 0; j < GUIDE_SIZE; j++)
-            {
-                unsigned k = *guide++;
-                unsigned slot = j * (TOTAL / GUIDE_SIZE);
-                if (k >= 64 || get16(p + 2 * k) > slot || get16(p + 2 * k + 2) <= slot)
-                    return false;
-            }
+            unsigned k = *guide++;
+            unsigned slot = j * (TOTAL / GUIDE_SIZE);
+            if (k >= 64 || get16(p + 2 * k) > slot || get16(p + 2 * k + 2) <= slot)
+                return false;
         }
     }
     return true;
@@ -193,8 +192,8 @@ mtfont_status_t mtfont_open(mtfont_face_t *face, const void *bytes, size_t lengt
     if (!face)
         return MTFONT_INVALID;
     const uint8_t *p = bytes;
-    if (!p || length < HEADER_SIZE || memcmp(p, "MTF", 3) ||
-            (p[3] != '1' && p[3] != '2') || get32(p + 4) != length ||
+    if (!p || length < HEADER_SIZE || memcmp(p, "MTF2", 4) ||
+            get32(p + 4) != length ||
             get32(p + 8) != crc32(p + 12, length - 12))
     {
         goto invalid;
@@ -202,26 +201,25 @@ mtfont_status_t mtfont_open(mtfont_face_t *face, const void *bytes, size_t lengt
     face->bytes = p;
     face->length = length;
     read_header(face, p);
-    bool compact = p[3] == '2';
     /* Bound counts before computing any section offsets. */
     if (face->units < 16 || face->units > 16384 || face->grid < 16 || face->grid > 16384 ||
             face->ascent <= face->descent || face->ascent - face->descent + face->line_gap <= 0 ||
             !face->range_count || face->range_count > face->glyph_count ||
             face->glyph_count > 0x110000 || face->template_count > (1u << 20))
         goto invalid;
-    uint32_t blocks = compact ? (face->glyph_count + BLOCK_SIZE - 1) / BLOCK_SIZE : face->glyph_count;
+    uint32_t blocks = (face->glyph_count + BLOCK_SIZE - 1) / BLOCK_SIZE;
     if (face->ranges != HEADER_SIZE || face->models != face->ranges + face->range_count * RANGE_SIZE ||
-            face->templates != face->models + MODEL_COUNT * (CDF_SIZE + (compact ? GUIDE_SIZE : 0)) ||
+            face->templates != face->models + MODEL_COUNT * (CDF_SIZE + GUIDE_SIZE) ||
             face->index != face->templates + (face->template_count + 1) * 3 ||
             face->shapes != face->index + (blocks + 1) * 3 || face->shapes > face->records ||
             face->records > face->metadata || face->metadata > length)
     {
         goto invalid;
     }
-    if (!valid_ranges(face) || !valid_cdfs(p + face->models, compact) ||
+    if (!valid_ranges(face) || !valid_cdfs(p + face->models) ||
             !valid_index(p + face->templates, face->template_count, face->records - face->shapes) ||
             !valid_index(p + face->index, blocks, face->metadata - face->records) ||
-            (compact && !valid_blocks(face)))
+            !valid_blocks(face))
     {
         goto invalid;
     }
@@ -267,7 +265,6 @@ typedef struct
     const uint8_t *next, *end, *models, *guide;
     const uint8_t *prediction, *limit;
     uint32_t state;
-    uint8_t direct;
     bool failed;
 } reader_t;
 
@@ -298,7 +295,7 @@ static uint32_t symbol(reader_t *r, unsigned model)
     uint32_t slot = r->state & (TOTAL - 1);
     /* Each guide entry names the symbol covering the first slot of a
      * 32-slot bucket. Skip zero-width symbols as well as shorter intervals. */
-    unsigned lo = r->guide ? r->guide[model * GUIDE_SIZE + slot / (TOTAL / GUIDE_SIZE)] : 0;
+    unsigned lo = r->guide[model * GUIDE_SIZE + slot / (TOTAL / GUIDE_SIZE)];
     uint32_t start = get16(table + 2 * lo);
     uint32_t end = get16(table + 2 * (lo + 1));
     while (end <= slot)
@@ -313,6 +310,11 @@ static uint32_t symbol(reader_t *r, unsigned model)
     return lo;
 }
 
+static bool is_anchor(unsigned value)
+{
+    return value - ANCHOR_FIRST < MEDIUM - ANCHOR_FIRST;
+}
+
 static int coordinate(reader_t *r, unsigned mode, int base, const int16_t *points, unsigned used)
 {
     if (!mode)
@@ -321,24 +323,24 @@ static int coordinate(reader_t *r, unsigned mode, int base, const int16_t *point
     if (p == r->limit)
         goto invalid;
     int v = *p++;
-    if (r->guide && v >= ANCHOR_FIRST && v < MEDIUM)
+    if (is_anchor(v))
     {
         /* The physical point index is relative to this component. Anchor
          * zero resets one axis to the origin. Prefixes cannot be chained. */
         unsigned anchor = (unsigned)v - ANCHOR_FIRST;
-        if (anchor > used || p == r->limit || (*p >= ANCHOR_FIRST && *p < MEDIUM))
+        if (anchor > used || p == r->limit || is_anchor(*p))
             goto invalid;
         base = anchor ? points[anchor - 1] : 0;
         v = *p++;
     }
-    if (v == (r->guide ? WIDE : 128))
+    if (v == WIDE)
     {
         if (r->limit - p < 2)
             goto invalid;
         v = signed16(p);
         p += 2;
     }
-    else if (r->guide)
+    else
     {
         if (v == MEDIUM)
         {
@@ -348,8 +350,6 @@ static int coordinate(reader_t *r, unsigned mode, int base, const int16_t *point
         }
         v -= BIAS;
     }
-    else if (v > 128)
-        v -= 256;
     r->prediction = p;
     v += base;
     if (mode == 15)
@@ -361,9 +361,9 @@ static int coordinate(reader_t *r, unsigned mode, int base, const int16_t *point
         z = bits(r, 9);
         z |= bits(r, 8) << 9;
     }
-    else if (mode > r->direct)
+    else if (mode > DIRECT_MODE)
     {
-        z = (z << (mode - r->direct)) | bits(r, mode - r->direct);
+        z = (z << (mode - DIRECT_MODE)) | bits(r, mode - DIRECT_MODE);
     }
     return v + ((int)(z >> 1) ^ -(int)(z & 1u));
 invalid:
@@ -387,7 +387,7 @@ static bool put_point(mtfont_outline_t *out, int x, int y, unsigned tag)
 static bool contour(reader_t *r, mtfont_outline_t *out, unsigned first)
 {
     const uint8_t *p = r->prediction;
-    unsigned n = r->guide ? *p++ : 255;
+    unsigned n = *p++;
     if (n == 255)
     {
         if (r->limit - p < 2)
@@ -457,7 +457,7 @@ static bool component(const mtfont_face_t *face, reader_t *r, mtfont_outline_t *
         if (!contour(r, out, first))
             return false;
     }
-    while (r->guide && r->prediction < r->limit);
+    while (r->prediction < r->limit);
     return r->prediction == r->limit;
 }
 
@@ -485,39 +485,28 @@ mtfont_status_t mtfont_decode(const mtfont_face_t *face, uint32_t index, mtfont_
 {
     if (!face || !face->bytes || !out || index >= face->glyph_count)
         return MTFONT_INVALID;
-    bool compact = face->bytes[3] == '2';
-    const uint8_t *p, *end;
-    if (compact)
-        p = block_glyph(face, index, &end);
-    else
-    {
-        const uint8_t *idx = face->bytes + face->index + 3 * index;
-        p = face->bytes + face->records + get24(idx);
-        end = face->bytes + face->records + get24(idx + 3);
-    }
-    unsigned prefix = compact ? 2 : 3;
-    if (end - p < (ptrdiff_t)prefix)
+    const uint8_t *end;
+    const uint8_t *p = block_glyph(face, index, &end);
+    if (end - p < 2)
         return MTFONT_INVALID;
-    uint32_t flag = compact ? 0x8000 : 0x100000;
-    uint32_t state = compact ? get16(p) : get24(p);
-    p += prefix;
+    uint32_t state = get16(p);
+    p += 2;
     out->point_count = out->contour_count = 0;
     out->advance = face->default_advance;
-    if (state & flag)
+    if (state & ADVANCE_FLAG)
     {
         if (end - p < 2)
             return MTFONT_INVALID;
-        state ^= flag;
+        state ^= ADVANCE_FLAG;
         end -= 2;
         out->advance = get16(end);
     }
-    /* A compact state in [128,4096) needs exactly one more byte. */
-    if (state < (compact ? 128u : TOTAL) || state >= flag)
+    /* A state in [128,4096) needs exactly one more byte. */
+    if (state < 128)
         return MTFONT_INVALID;
     const uint8_t *models = face->bytes + face->models;
     reader_t r = {.next = p, .end = end, .models = models,
-                  .guide = compact ? models + MODEL_COUNT * CDF_SIZE : NULL,
-                  .direct = compact ? 10 : 6, .state = state
+                  .guide = models + MODEL_COUNT * CDF_SIZE, .state = state
                  };
     renormalize(&r);
     if (r.failed)

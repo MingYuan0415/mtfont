@@ -1,19 +1,16 @@
 """Train contour predictors and build an independently addressable font pack."""
 
-from collections import Counter, defaultdict
+from collections import Counter
 from struct import pack
 from zlib import crc32
-
-import numpy as np
 
 from .ans import Encoder, cdf, guide
 from .blocks import indexed_blocks
 from .components import train_components
 from .model import (
     CDF,
-    COMPACT_DIRECT,
+    DIRECT_MODE,
     HEADER,
-    LEGACY_DIRECT,
     MAX_TEMPLATES,
     MODELS,
     RANGE,
@@ -22,7 +19,6 @@ from .model import (
     Metrics,
     quantize,
 )
-from .predictors import predictor, refine
 
 
 def _features(contour: Contour) -> tuple[bytes, list[int]]:
@@ -39,24 +35,6 @@ def _features(contour: Contour) -> tuple[bytes, list[int]]:
     return bytes(p[2] for p in contour), row
 
 
-def _train(groups, total, target):
-    clusters = []
-    for tags, samples in groups.items():
-        rows = np.asarray([row for _, row in samples], dtype=np.int32)
-        for indices in refine(rows, target):
-            pred = predictor((tags,), rows[indices])
-            clusters.append((pred, [samples[i][0] for i in indices]))
-    if len(clusters) > MAX_TEMPLATES:
-        raise ValueError("too many contour predictors")
-    # Frequent shapes get shorter ranks in the entropy stream.
-    clusters.sort(key=lambda item: -len(item[1]))
-    ranks = [0] * total
-    for rank, (_, ids) in enumerate(clusters):
-        for i in ids:
-            ranks[i] = rank
-    return [p for p, _ in clusters], ranks
-
-
 def _count(count):
     return min(count, 63)
 
@@ -65,7 +43,7 @@ def _rank(rank):
     return (rank + 1).bit_length() - 1
 
 
-def _models(glyphs, rows, predictors, ranks, direct):
+def _models(glyphs, rows, predictors, ranks):
     counts = [[0] * 64 for _ in range(MODELS)]
     for _, n in glyphs:
         counts[0][_count(n)] += 1
@@ -76,12 +54,11 @@ def _models(glyphs, rows, predictors, ranks, direct):
             if 0 < mode < 15:
                 d = v - guess
                 z = (d << 1) ^ (d >> 31)
-                counts[mode + 1][min(z >> max(0, mode - direct), 63)] += 1
+                counts[mode + 1][min(z >> max(0, mode - DIRECT_MODE), 63)] += 1
     return [cdf(row if any(row) else [1] + [0] * 63) for row in counts]
 
 
-def _pack_glyph(advance, default, start, end, rows, predictors, ranks, tables, compact):
-    direct = COMPACT_DIRECT if compact else LEGACY_DIRECT
+def _pack_glyph(advance, default, start, end, rows, predictors, ranks, tables):
     stream = Encoder()
     for i in reversed(range(start, end)):
         rank = ranks[i]
@@ -91,7 +68,7 @@ def _pack_glyph(advance, default, start, end, rows, predictors, ranks, tables, c
                 continue
             d = v - guess
             z = (d << 1) ^ (d >> 31)
-            shift = max(0, mode - direct)
+            shift = max(0, mode - DIRECT_MODE)
             high = z >> shift
             if high >= 63:
                 stream.bits(8, z >> 9)
@@ -110,12 +87,9 @@ def _pack_glyph(advance, default, start, end, rows, predictors, ranks, tables, c
     if n >= 63:
         stream.bits(8, n)
     stream.symbol(tables[0], _count(n))
-    data = bytearray(stream.finish(compact=compact))
+    data = bytearray(stream.finish())
     if advance != default:
-        if compact:
-            data[1] |= 0x80
-        else:
-            data[2] |= 0x10
+        data[1] |= 0x80
         data.extend(pack("<H", advance))
     return data
 
@@ -152,16 +126,17 @@ def encode(
     grid=256,
     target=48,
     metadata="",
-    compact=False,
+    compact=True,
 ) -> bytes:
     """Return a reproducible pack. No global state, input order or timestamps."""
+    if not compact:
+        raise ValueError("only MTF2 output is supported")
     metrics.check()
     if not glyphs or not 16 <= grid <= 16384 or target < 2:
         raise ValueError("expected glyphs, grid in 16..16384 and cluster target >= 2")
     codes = sorted(glyphs)
     ranges = b"".join(_ranges(codes))
     default = Counter(glyphs[cp].advance for cp in codes).most_common(1)[0][0]
-    groups = defaultdict(list)
     info, rows, tags = [], [], []
     for cp in codes:
         glyph = quantize(glyphs[cp], metrics.units, grid)
@@ -172,34 +147,25 @@ def encode(
         info.append((glyph.advance, len(glyph.contours)))
         for contour in glyph.contours:
             kind, row = _features(contour)
-            if compact:
-                tags.append(kind)
-            else:
-                groups[kind].append((len(rows), row))
+            tags.append(kind)
             rows.append(row)
-    if compact:
-        info, rows, predictors, ranks = train_components(info, tags, rows, target)
-        if len(predictors) > MAX_TEMPLATES:
-            raise ValueError("too many component predictors")
-    else:
-        predictors, ranks = _train(groups, len(rows), target)
-    del groups
-    direct = COMPACT_DIRECT if compact else LEGACY_DIRECT
-    tables = _models(info, rows, predictors, ranks, direct)
+    info, rows, predictors, ranks = train_components(info, tags, rows, target)
+    if len(predictors) > MAX_TEMPLATES:
+        raise ValueError("too many component predictors")
+    tables = _models(info, rows, predictors, ranks)
     table_bytes = b"".join(CDF.pack(*row) for row in tables)
-    if compact:
-        table_bytes += b"".join(guide(row) for row in tables)
+    table_bytes += b"".join(guide(row) for row in tables)
     pi, shapes = _indexed(p.serialize() for p in predictors)
 
     def records():
         start = 0
         for advance, count in info:
             yield _pack_glyph(
-                advance, default, start, start + count, rows, predictors, ranks, tables, compact
+                advance, default, start, start + count, rows, predictors, ranks, tables
             )
             start += count
 
-    gi, data = indexed_blocks(records()) if compact else _indexed(records())
+    gi, data = indexed_blocks(records())
     result = bytearray(HEADER.size)
     offsets = []
     for section in (ranges, table_bytes, pi, gi, shapes, data, metadata.encode("utf-8")):
@@ -208,7 +174,7 @@ def encode(
     HEADER.pack_into(
         result,
         0,
-        b"MTF2" if compact else b"MTF1",
+        b"MTF2",
         len(result),
         0,
         metrics.units,

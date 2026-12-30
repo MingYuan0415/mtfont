@@ -63,8 +63,9 @@ class CompactTest(unittest.TestCase):
             raw,
             encode(METRICS, reverse, grid=256, compact=True, target=4, metadata="example"),
         )
-        plain, _ = self.check_both(shapes)
-        self.assertEqual(plain[:4], b"MTF1")
+        self.assertEqual(raw, encode(METRICS, shapes, target=4, metadata="example"))
+        with self.assertRaisesRegex(ValueError, "MTF2"):
+            encode(METRICS, shapes, compact=False)
 
     def test_one_nonrectangular_contour_1024_points(self):
         pts = tuple(

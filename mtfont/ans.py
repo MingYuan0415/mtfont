@@ -68,23 +68,20 @@ class Encoder:
             x >>= 8
         self.state = (x << width) | value
 
-    def finish(self, *, compact=False):
-        if compact:
-            # Values below TOTAL unambiguously require one more state byte.
-            if self.state < 32768:
-                return self.state.to_bytes(2, "little") + self.out[::-1]
-            head = (self.state >> 8).to_bytes(2, "little") + bytes([self.state & 255])
-            return head + self.out[::-1]
-        return self.state.to_bytes(3, "little") + self.out[::-1]
+    def finish(self):
+        # Prefixes below TOTAL unambiguously require one more state byte.
+        if self.state < 32768:
+            return self.state.to_bytes(2, "little") + self.out[::-1]
+        head = (self.state >> 8).to_bytes(2, "little") + bytes([self.state & 255])
+        return head + self.out[::-1]
 
 
 class Decoder:
-    def __init__(self, data, *, compact=False):
+    def __init__(self, data):
         self.data = data
-        self.pos = 2 if compact else 3
+        self.pos = 2
         state = int.from_bytes(data[: self.pos], "little")
-        low, high = (128, 32768) if compact else (TOTAL, LIMIT)
-        if len(data) < self.pos or not low <= state < high:
+        if len(data) < self.pos or not 128 <= state < 32768:
             raise ValueError("invalid initial rANS state")
         self._fill(state)
 
