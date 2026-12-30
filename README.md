@@ -2,7 +2,7 @@
 
 # MTFont
 
-MTFont packs scalable outlines for small displays. A C11 reader decodes one Unicode scalar at a time from a read-only memory mapping. Its integer rasterizer produces antialiased A8 coverage at different sizes. [MTF1](docs/format.md) specifies the binary format.
+MTFont packs scalable outlines for small displays. A C11 reader decodes one Unicode scalar at a time from a read-only memory mapping. Its integer rasterizer produces antialiased A8 coverage at different sizes. Both the C11 and Python readers accept [MTF1 and MTF2](docs/format.md).
 
 The offline tool uses FreeType to read source outlines. It groups contours by curve tags, stores common rectangles as four values, learns shared predictors and encodes the exact remaining differences with rANS. Each glyph has its own stream. The grid controls coordinate precision. Advances and line metrics stay in source units.
 
@@ -26,6 +26,8 @@ ctest --test-dir build --output-on-failure
 ## Create a local pack
 
 Set `SOURCE` to a scalable Unicode font and `NOTICE` to a UTF-8 text file. The example selects the first face and its default weight. For a variable font, use the same `--weight 400` on commands that read the source.
+
+`build` emits MTF1 by default. `--compact` opts into MTF2, which uses more offline training, groups consecutive contours, predicts from earlier points, and adds a frequency guide and 16-glyph index blocks. Each glyph still has an independent stream. At the same grid, the outlines and advances are identical. The fixed 2,048-byte guide can outweigh the savings for a small subset. Update the reader before deploying an MTF2 pack.
 
 ```sh
 SOURCE=../local/source.ttf
@@ -59,7 +61,7 @@ The core uses caller-owned memory. Budget one `mtfont_outline_t` and one `mtfont
 
 ## LVGL 9.6
 
-For ESP-IDF, make the checkout available as component `mtfont` via `EXTRA_COMPONENT_DIRS` and add `PRIV_REQUIRES mtfont` to the consumer. Supply `lvgl__lvgl` in the project. Map the pack from the resource partition and pass its exact file length. LVGL can share one [context and cache](include/mtfont_lvgl.h) across sizes.
+For ESP-IDF, make the checkout available as component `mtfont` via `EXTRA_COMPONENT_DIRS` and add `PRIV_REQUIRES mtfont` to the consumer. Supply `lvgl__lvgl` in the project. When ESP-IDF selects performance optimization, this component uses `-Os` to bound code growth from supporting both formats. Other components retain their project flags. Map the pack from the resource partition and pass its exact file length. LVGL can share one [context and cache](include/mtfont_lvgl.h) across sizes.
 
 ```c
 #include "mtfont_lvgl.h"
@@ -81,10 +83,10 @@ bool setup_fonts(const void *mapped, size_t length)
 }
 ```
 
-Use `&body.font` and `&title.font` as LVGL fonts. Keep all bindings at stable addresses. The A8 budget includes row padding and excludes slot metadata and allocator overhead. In-use entries stay pinned. An oversized glyph or a fully pinned cache uses the draw buffer supplied by LVGL. Zero slots disables caching. Supply both lock callbacks when sharing a context across draw workers. After detaching fonts and completing pending draws, call `mtfont_lv_clear` before freeing storage or unmapping. A false result means an entry is still pinned.
+Use `&body.font` and `&title.font` as LVGL fonts. Keep all bindings at stable addresses. Each context caches up to 64 glyph measurements for layout. A separate hash table indexes the A8 bitmaps. The A8 budget includes row padding and excludes slot metadata and allocator overhead. In-use entries stay pinned. An oversized glyph or a fully pinned cache uses the draw buffer supplied by LVGL. With zero slots, only the layout cache remains active. Supply both lock callbacks when sharing a context across draw workers. After detaching fonts and completing pending draws, call `mtfont_lv_clear` before freeing storage or unmapping. A false result means an entry is still pinned. A successful call resets both caches. Recompile callers when upgrading from the MTF1-only port because the public context and slot layouts have changed.
 
 For host testing with a local LVGL 9.6 source tree, add `-DMTFONT_LVGL=ON -DMTFONT_LVGL_SOURCE=/path/to/lvgl -DLV_CONF_SKIP=ON` to configuration. [The LVGL test](tests/test_lvgl.c) covers pinned entries, eviction, uncached rendering and an offscreen label when the software renderer and labels are enabled.
 
 ## Limits
 
-MTF1 stores one static outline per selected code point, with up to 1,024 points and 255 contours. Both template and glyph payloads use 24-bit relative offsets. It supports lines and quadratic and cubic Béziers. Kerning, text shaping, hinting, color glyphs and variable axes at runtime are outside the format. Recheck line heights, baselines, fallback and wrapping when changing families.
+MTF1 and MTF2 store one static outline per selected code point, with up to 1,024 points and 255 contours. Both template and glyph payloads use 24-bit relative offsets. Both formats support lines and quadratic and cubic Béziers. Kerning, text shaping, hinting, color glyphs and variable axes at runtime are outside the format. Recheck line heights, baselines, fallback and wrapping when changing families.

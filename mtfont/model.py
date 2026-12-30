@@ -1,4 +1,4 @@
-"""In-memory glyphs and the common MTF1 wire limits."""
+"""In-memory glyphs and the common MTFont wire limits."""
 
 from dataclasses import dataclass
 from struct import Struct
@@ -7,6 +7,17 @@ HEADER = Struct("<4sIIHHhhhH10I")
 RANGE = Struct("<III")
 CDF = Struct("<65H")
 MODELS = 16
+# Modes above this number carry additional raw bits per residual.
+LEGACY_DIRECT = 6
+COMPACT_DIRECT = 10
+
+# MTF2 reserves 31 anchor prefixes and two escapes above the short guesses.
+ANCHOR_FIRST = 223
+MEDIUM = 254
+WIDE = 255
+SHORT_MIN = -64
+MEDIUM_MIN = SHORT_MIN + ANCHOR_FIRST
+MEDIUM_MAX = MEDIUM_MIN + 255
 MAX_POINTS = 1024
 MAX_CONTOURS = 255
 MAX_TEMPLATES = 1 << 20
@@ -41,9 +52,9 @@ class Glyph:
 
     def check(self):
         if not 0 <= self.advance <= 65535 or len(self.contours) > MAX_CONTOURS:
-            raise ValueError("advance or contour count exceeds MTF1 limits")
+            raise ValueError("advance or contour count exceeds MTFont limits")
         if sum(map(len, self.contours)) > MAX_POINTS:
-            raise ValueError("glyph exceeds MTF1 point limit")
+            raise ValueError("glyph exceeds MTFont point limit")
         for contour in self.contours:
             if not contour:
                 raise ValueError("empty contour")

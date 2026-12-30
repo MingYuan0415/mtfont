@@ -45,6 +45,72 @@ static void rect(mtfont_outline_t *g, int16_t x0, int16_t y0, int16_t x1, int16_
     g->ends[0] = 3;
 }
 
+static int floor_px(int v)
+{
+    return v >= 0 ? v / 64 : -((-v + 63) / 64);
+}
+
+static int ceil_px(int v)
+{
+    return v >= 0 ? (v + 63) / 64 : -((-v) / 64);
+}
+
+static void check_rect(int16_t x0, int16_t y0, int16_t x1, int16_t y1, int reverse, uint32_t pad)
+{
+    const mtfont_face_t face = {.grid = 1024, .units = 1024};
+    mtfont_outline_t g;
+    rect(&g, x0, y0, x1, y1, reverse);
+    mtfont_box_t box;
+    CHECK(mtfont_measure(&face, &g, 16, &box) == MTFONT_OK);
+    int left = floor_px(x0), right = ceil_px(x1);
+    int bottom = floor_px(y0), top = ceil_px(y1);
+    CHECK(box.left == left && box.top == top && box.width == (uint32_t)(right - left) &&
+          box.height == (uint32_t)(top - bottom));
+
+    uint32_t stride = box.width + pad;
+    size_t total = (size_t)stride * box.height;
+    uint8_t *buf = malloc(total + 1);
+    CHECK(buf != NULL);
+    if (!buf)
+        return;
+
+    memset(buf, 0xA5, total + 1);
+    memset(&work, 0, sizeof work);
+    CHECK(mtfont_draw(&face, &g, 16, &work, buf, total + 1, stride) == MTFONT_OK);
+    unsigned wrong = 0;
+    for (uint32_t r = 0; r < box.height; r++)
+    {
+        int row_lo = 64 * (top - (int)r - 1), row_hi = row_lo + 64;
+        int h = (y1 < row_hi ? y1 : row_hi) - (y0 > row_lo ? y0 : row_lo);
+        if (h < 0)
+            h = 0;
+        for (uint32_t c = 0; c < box.width; c++)
+        {
+            int col_lo = 64 * (left + (int)c), col_hi = col_lo + 64;
+            int w = (x1 < col_hi ? x1 : col_hi) - (x0 > col_lo ? x0 : col_lo);
+            if (w < 0)
+                w = 0;
+            unsigned expected = (unsigned)(w * h / 16);
+            if (expected > 255)
+                expected = 255;
+            wrong += buf[(size_t)r * stride + c] != expected;
+        }
+        for (uint32_t c = box.width; c < stride; c++)
+            wrong += buf[(size_t)r * stride + c] != 0;
+    }
+    wrong += buf[total] != 0xA5;
+    CHECK(wrong == 0);
+
+    memset(buf, 0x3C, total + 1);
+    memset(&work, 0, sizeof work);
+    CHECK(mtfont_draw(&face, &g, 16, &work, buf, total - 1, stride) == MTFONT_CAPACITY);
+    unsigned changed = 0;
+    for (size_t i = 0; i < total + 1; i++)
+        changed += buf[i] != 0x3C;
+    CHECK(changed == 0);
+    free(buf);
+}
+
 static void check_large_bands(void)
 {
     /* Two scanlines per band. Crossing a row boundary exercises wide products. */
@@ -79,6 +145,12 @@ static void check_large_bands(void)
 int main(void)
 {
     check_large_bands();
+    check_rect(-100, -70, 150, 90, 0, 0);
+    check_rect(-100, -70, 150, 90, 1, 3);
+    check_rect(-64, -64, 64, 64, 0, 1);
+    check_rect(-37, -11, 75, 83, 1, 2);
+    check_rect(5, -128, 25, 128, 0, 0);
+    check_rect(-160, -32640, 160, 32640, 0, 4);
     mtfont_face_t face;
     memset(&face, 0, sizeof face);
     face.units = face.grid = 1000;

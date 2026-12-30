@@ -25,6 +25,24 @@ class AnsTests(unittest.TestCase):
         self.assertEqual([dec.symbol(table), dec.symbol(table), dec.bits(1)], [0, 0, 1])
         dec.finish()
 
+    def test_compact_state_boundaries(self):
+        for state, hex_bytes in [
+            (4096, "00 10"),
+            (32767, "ff 7f"),
+            (32768, "80 00 00"),
+            (1048575, "ff 0f ff"),
+        ]:
+            enc = Encoder()
+            enc.state = state
+            raw = enc.finish(compact=True)
+            self.assertEqual(raw, bytes.fromhex(hex_bytes))
+            dec = Decoder(raw, compact=True)
+            self.assertEqual(dec.state, state)
+            self.assertEqual(dec.pos, len(raw))
+        for hex_bytes in ["", "80", "7f 00 00", "80 00", "00 80"]:
+            with self.assertRaises(ValueError):
+                Decoder(bytes.fromhex(hex_bytes), compact=True)
+
     def test_invalid(self):
         for raw in ("", "00 10", "ff 0f 00", "00 00 10", "00 10 00 ff", "01 10 00"):
             with self.assertRaises(ValueError):

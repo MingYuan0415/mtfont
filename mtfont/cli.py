@@ -55,6 +55,7 @@ def _summary(codes):
 def _stats(pack):
     return {
         **_summary(list(pack.codes())),
+        "format": pack.format,
         "ranges": len(pack.ranges),
         "templates": len(pack.templates),
         "grid": pack.grid,
@@ -86,9 +87,9 @@ def _requested(args, available):
 def inspect(args):
     with args.file.open("rb") as f:
         magic = f.read(4)
-    if magic == b"MTF1":
+    if magic in (b"MTF1", b"MTF2"):
         if args.weight is not None:
-            raise ValueError("weight is fixed in an MTF1 pack")
+            raise ValueError("weight is fixed in an MTFont pack")
         p = Pack(args.file.read_bytes())
         info = _stats(p)
         if args.metadata:
@@ -156,6 +157,7 @@ def build(args):
         glyphs,
         grid=grid,
         target=args.target,
+        compact=args.compact,
         metadata=json.dumps(meta, ensure_ascii=False, sort_keys=True),
     )
     p, native = Pack(data), NativePack(data)
@@ -316,6 +318,11 @@ def main(argv=None):
             cmd.add_argument("--metadata", action="store_true")
         elif fn == build:
             cmd.add_argument("--grid", default="256", help="units per em or native")
+            cmd.add_argument(
+                "--compact",
+                action="store_true",
+                help="encode MTF2 components and block indexes",
+            )
             cmd.add_argument("--target", type=int, default=48, help="predictor cluster size")
             cmd.add_argument("--notice", type=Path, help="embed UTF-8 font notice and license")
             cmd.add_argument("-o", "--output", type=Path, required=True)

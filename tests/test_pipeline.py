@@ -130,6 +130,30 @@ class PipelineTest(unittest.TestCase):
                             )
                     self.assertEqual([p.read_bytes() for p in files], before)
 
+    def test_default_and_compact_formats(self):
+        with tempfile.TemporaryDirectory() as temp:
+            for suffix in (".ttf", ".otf"):
+                src = Path(temp) / ("geometry" + suffix)
+                synthetic_file(src)
+                expected = None
+                for magic, flags in (("MTF1", []), ("MTF2", ["--compact"])):
+                    with self.subTest(source=suffix, format=magic):
+                        out = src.with_suffix(".mtf")
+                        built = self.run_json("build", src, "--grid", "native", *flags, "-o", out)
+                        inspected = self.run_json("inspect", out)
+                        verified = self.run_json("verify", out)
+                        for stats in (built, inspected, verified):
+                            self.assertEqual((stats["format"], stats["characters"]), (magic, 2))
+                        self.assertEqual(verified["verified"], 2)
+                        raw = out.read_bytes()
+                        self.assertEqual(raw[:4], magic.encode())
+                        pack = Pack(raw)
+                        actual = (pack.metrics, pack.glyph(32), pack.glyph(0x20001))
+                        if magic == "MTF2":
+                            self.assertEqual(actual, expected)
+                        else:
+                            expected = actual
+
     def test_unavailable_codepoint_keeps_existing_pack(self):
         with tempfile.TemporaryDirectory() as temp:
             src, ref, dest = [Path(temp) / name for name in ("a.ttf", "b.ttf", "out.mtf")]

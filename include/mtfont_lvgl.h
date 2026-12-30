@@ -11,10 +11,24 @@ extern "C" {
 
 typedef struct
 {
+    uint32_t glyph;
+    uint16_t px, advance;
+    int16_t left, bottom;
+} mtfont_lv_key_t;
+
+typedef struct
+{
+    mtfont_lv_key_t key;
+    uint16_t width, height;
+} mtfont_lv_metrics_t;
+
+typedef struct
+{
     lv_draw_buf_t *bitmap;
-    mtfont_box_t box;
-    uint32_t glyph, stamp, pins;
-    unsigned px;
+    mtfont_lv_key_t key;
+    uint32_t stamp, pins;
+    /* Index + 1, zero ends a chain. Each slot is also a bucket head. */
+    uint32_t head, next;
 } mtfont_lv_slot_t;
 
 typedef struct
@@ -36,6 +50,8 @@ typedef struct
     uint32_t clock;
     uint32_t prepared_glyph;
     unsigned prepared_px;
+    /* Layout may request bounds repeatedly without ever requesting pixels. */
+    mtfont_lv_metrics_t recent[64];
     mtfont_box_t box;
     mtfont_outline_t outline;
     mtfont_raster_t raster;

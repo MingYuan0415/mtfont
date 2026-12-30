@@ -1,5 +1,4 @@
-#include "mtfont_render.h"
-#include "curves.h"
+#include "mtfont_internal.h"
 
 #include <string.h>
 
@@ -18,10 +17,11 @@ typedef struct
     const mtfont_box_t *box;
     int32_t *area;
     int32_t top, bottom;
+    int32_t min_y, max_y;
     unsigned px, grid;
 } band_t;
 
-static int32_t scale(int16_t value, unsigned px, unsigned grid)
+MTFONT_INLINE int32_t scale(int16_t value, unsigned px, unsigned grid)
 {
     uint32_t magnitude = value < 0 ? -(int32_t)value : value;
     int32_t v = (int32_t)((magnitude * px * 64 + grid / 2) / grid);
@@ -45,8 +45,7 @@ mtfont_status_t mtfont_measure(const mtfont_face_t *face, const mtfont_outline_t
     for (unsigned i = 0; i < g->contour_count; i++)
     {
         unsigned end = g->ends[i];
-        if (end < start || end >= g->point_count ||
-                !valid_curves(g->tags + start, end - start + 1))
+        if (end < start || end >= g->point_count)
         {
             return MTFONT_INVALID;
         }
@@ -61,10 +60,10 @@ mtfont_status_t mtfont_measure(const mtfont_face_t *face, const mtfont_outline_t
     if (!g->point_count)
         return MTFONT_OK;
     int16_t x0 = g->x[0], x1 = x0, y0 = g->y[0], y1 = y0;
+    unsigned tag_mask = 0;
     for (unsigned i = 0; i < g->point_count; i++)
     {
-        if (g->tags[i] > 2)
-            return MTFONT_INVALID;
+        tag_mask |= g->tags[i];
         if (g->x[i] < x0)
             x0 = g->x[i];
         if (g->x[i] > x1)
@@ -73,6 +72,17 @@ mtfont_status_t mtfont_measure(const mtfont_face_t *face, const mtfont_outline_t
             y0 = g->y[i];
         if (g->y[i] > y1)
             y1 = g->y[i];
+    }
+    if (tag_mask > 1)
+    {
+        start = 0;
+        for (unsigned i = 0; i < g->contour_count; i++)
+        {
+            unsigned stop = g->ends[i] + 1;
+            if (!valid_curves(g->tags + start, stop - start))
+                return MTFONT_INVALID;
+            start = stop;
+        }
     }
     box->left = floor_px(scale(x0, px, face->grid));
     box->top = -floor_px(-scale(y1, px, face->grid));
@@ -106,7 +116,7 @@ static int32_t interpolate(int32_t a, int32_t b, int32_t part, int32_t length)
 
 /* The trapezoid to the right of an edge contributes to this pixel and every
  * following one. Store a difference array of twice the signed area. */
-static void cell(int32_t *row, int32_t width, int32_t x, int32_t xsum, int32_t dy)
+MTFONT_INLINE void cell(int32_t *row, int32_t width, int32_t x, int32_t xsum, int32_t dy)
 {
     if (x >= width)
         return;
@@ -124,7 +134,7 @@ static void span(int32_t *row, int32_t width, point_t a, point_t b, int sign)
         b = temp;
         sign = -sign;
     }
-    int32_t x = a.x / ONE, u = a.x % ONE, y = a.y;
+    int32_t x = (uint32_t)a.x / ONE, u = a.x & (ONE - 1), y = a.y;
     for (int32_t cut = (x + 1) * ONE; cut < b.x; cut += ONE, x++)
     {
         int32_t next = interpolate(a.y, b.y, cut - a.x, b.x - a.x);
@@ -156,17 +166,27 @@ static void line(const band_t *band, point_t a, point_t b)
         p.y = band->top;
         p.x = interpolate(a.x, b.x, p.y - a.y, b.y - a.y);
     }
-    int32_t *row = band->area + ((p.y - band->top) / ONE) * width;
-    while (p.y < b.y && p.y < band->bottom)
+    int32_t *row = band->area + ((uint32_t)(p.y - band->top) / ONE) * width;
+    int32_t end = b.y < band->bottom ? b.y : band->bottom;
+    for (int32_t cut = (p.y & -ONE) + ONE; ; cut += ONE)
     {
-        int32_t cut = (p.y / ONE + 1) * ONE;
         point_t q = b;
         if (cut < b.y)
         {
             q.y = cut;
-            q.x = interpolate(a.x, b.x, cut - a.y, b.y - a.y);
+            if (a.x != b.x)
+                q.x = interpolate(a.x, b.x, cut - a.y, b.y - a.y);
         }
-        span(row, width, p, q, sign);
+        /* Both endpoints inside one column, including all vertical stems. */
+        if ((p.x ^ q.x) < ONE)
+        {
+            int32_t x = (uint32_t)p.x / ONE;
+            cell(row, width, x, (p.x & (ONE - 1)) + (q.x & (ONE - 1)), (q.y - p.y) * sign);
+        }
+        else
+            span(row, width, p, q, sign);
+        if (q.y >= end)
+            break;
         p = q;
         row += width;
     }
@@ -176,13 +196,13 @@ static point_t midpoint(point_t a, point_t b)
 {
     return (point_t)
     {
-        (a.x + b.x) / 2, (a.y + b.y) / 2
+        (a.x + b.x) >> 1, (a.y + b.y) >> 1
     };
 }
 
 typedef struct
 {
-    point_t a, b, c, end;
+    point_t b, c, end;
 } curve_t;
 
 static bool flat(point_t a, point_t b, point_t c, int limit)
@@ -192,14 +212,16 @@ static bool flat(point_t a, point_t b, point_t c, int limit)
     return dx >= -limit && dx <= limit && dy >= -limit && dy <= limit;
 }
 
-/* Adaptive de Casteljau subdivision with a bounded stack of right branches. */
-static void curve(const band_t *band, curve_t one, bool cubic)
+/* Adaptive de Casteljau subdivision. A pending right branch always starts
+ * at the left branch's end, even when that branch falls outside the band.
+ * Only its controls and endpoint need to be pushed. */
+MTFONT_INLINE void curve(const band_t *band, point_t a, curve_t one, bool cubic)
 {
     curve_t todo[MAX_DEPTH];
     unsigned n = 0;
     for (;;)
     {
-        point_t a = one.a, b = one.b, c = one.c, d = one.end;
+        point_t b = one.b, c = one.c, d = one.end;
         if ((a.y < band->bottom || b.y < band->bottom || c.y < band->bottom ||
                 d.y < band->bottom) &&
                 (a.y > band->top || b.y > band->top || c.y > band->top || d.y > band->top))
@@ -215,11 +237,11 @@ static void curve(const band_t *band, curve_t one, bool cubic)
                     point_t split = midpoint(abc, bcd);
                     todo[n++] = (curve_t)
                     {
-                        split, bcd, cd, d
+                        bcd, cd, d
                     };
                     one = (curve_t)
                     {
-                        a, ab, abc, split
+                        ab, abc, split
                     };
                 }
                 else
@@ -227,11 +249,11 @@ static void curve(const band_t *band, curve_t one, bool cubic)
                     point_t bd = midpoint(b, d), split = midpoint(ab, bd);
                     todo[n++] = (curve_t)
                     {
-                        split, bd, bd, d
+                        bd, bd, d
                     };
                     one = (curve_t)
                     {
-                        a, ab, ab, split
+                        ab, ab, split
                     };
                 }
                 continue;
@@ -240,6 +262,7 @@ static void curve(const band_t *band, curve_t one, bool cubic)
         }
         if (!n)
             return;
+        a = d;
         one = todo[--n];
     }
 }
@@ -257,6 +280,23 @@ static point_t point(const band_t *band, unsigned i)
 static void contour(const band_t *band, unsigned i, unsigned stop)
 {
     const uint8_t *tags = band->glyph->tags;
+    /* Curve extrema stay inside the convex hull of their control points.
+     * Only multi-band draws benefit from this pre-scaling range check. */
+    if (band->bottom - band->top < (int32_t)band->box->height * ONE)
+    {
+        const int16_t *y = band->glyph->y;
+        unsigned j = i;
+        if (y[i] > band->max_y)
+        {
+            while (++j < stop && y[j] > band->max_y) {}
+        }
+        else if (y[i] < band->min_y)
+        {
+            while (++j < stop && y[j] < band->min_y) {}
+        }
+        if (j == stop)
+            return;
+    }
     point_t origin = point(band, i);
     if (tags[i] == 1)
     {
@@ -292,9 +332,9 @@ static void contour(const band_t *band, unsigned i, unsigned stop)
                 else
                     i++;
             }
-            curve(band, (curve_t)
+            curve(band, pen, (curve_t)
             {
-                pen, b, c, end
+                b, c, end
             }, tag == 2);
             pen = end;
         }
@@ -310,22 +350,34 @@ mtfont_status_t mtfont_draw(const mtfont_face_t *face, const mtfont_outline_t *g
     mtfont_status_t status = mtfont_measure(face, g, px, &box);
     if (status != MTFONT_OK)
         return status;
-    if (!box.width || !box.height)
+    return mtfont_draw_measured(face, g, px, &box, work, pixels, capacity, stride);
+}
+
+mtfont_status_t mtfont_draw_measured(const mtfont_face_t *face, const mtfont_outline_t *g,
+                                     unsigned px, const mtfont_box_t *box, mtfont_raster_t *work,
+                                     uint8_t *pixels, size_t capacity, uint32_t stride)
+{
+    if (!box->width || !box->height)
         return MTFONT_OK;
-    if (!work || !pixels || stride < box.width || stride > capacity / box.height)
+    if (!work || !pixels || stride < box->width || stride > capacity / box->height)
     {
         return MTFONT_CAPACITY;
     }
-    band_t band = {.glyph = g, .box = &box, .area = work->area, .px = px, .grid = face->grid};
-    uint32_t rows = MTFONT_RASTER_CELLS / box.width;
-    for (uint32_t y = 0; y < box.height; y += rows)
+    band_t band = {.glyph = g, .box = box, .area = work->area, .px = px, .grid = face->grid};
+    uint32_t rows = MTFONT_RASTER_CELLS / box->width;
+    for (uint32_t y = 0; y < box->height; y += rows)
     {
-        uint32_t height = box.height - y;
+        uint32_t height = box->height - y;
         if (height > rows)
             height = rows;
         band.top = (int32_t)y * ONE;
         band.bottom = (int32_t)(y + height) * ONE;
-        memset(band.area, 0, height * box.width * sizeof(*band.area));
+        if (height < box->height)
+        {
+            band.min_y = ((box->top - (int32_t)(y + height)) * (int32_t)face->grid) / (int32_t)px;
+            band.max_y = ((box->top - (int32_t)y) * (int32_t)face->grid) / (int32_t)px;
+        }
+        memset(band.area, 0, height * box->width * sizeof(*band.area));
         unsigned first = 0;
         for (unsigned c = 0; c < g->contour_count; c++)
         {
@@ -337,13 +389,16 @@ mtfont_status_t mtfont_draw(const mtfont_face_t *face, const mtfont_outline_t *g
         for (uint32_t j = 0; j < height; j++)
         {
             int32_t sum = 0;
-            for (uint32_t x = 0; x < box.width; x++)
+            uint8_t *dst = pixels;
+            const int32_t *end = area + box->width;
+            while (area < end)
             {
                 sum += *area++;
                 unsigned value = (unsigned)(sum < 0 ? -sum : sum) >> 9;
-                pixels[x] = (uint8_t)(value < 255 ? value : 255);
+                *dst++ = (uint8_t)(value < 255 ? value : 255);
             }
-            memset(pixels + box.width, 0, stride - box.width);
+            if (stride != box->width)
+                memset(pixels + box->width, 0, stride - box->width);
             pixels += stride;
         }
     }

@@ -6,10 +6,15 @@ if(COMMAND idf_component_register)
         REQUIRES lvgl__lvgl
         PRIV_REQUIRES esp_rom
     )
+    # Limit duplication of the dual-format reader and rasterizer in release
+    # images. Debug and size-optimized projects keep their chosen flags.
+    if(CONFIG_COMPILER_OPTIMIZATION_PERF)
+        target_compile_options(${COMPONENT_LIB} PRIVATE -Os)
+    endif()
     return()
 endif()
 
-project(mtfont VERSION 0.1.0 LANGUAGES C)
+project(mtfont VERSION 0.2.0 LANGUAGES C)
 
 option(MTFONT_HOST "Build the host encoder bridge, benchmark and raster tests" ON)
 option(MTFONT_LVGL "Build the LVGL 9.6 font port" OFF)

@@ -89,7 +89,7 @@ class NativePack:
         self.data = data
         self.face = ct.create_string_buffer(self.lib.mt_host_face_size())
         if self.lib.mtfont_open(self.face, data, len(data)):
-            raise ValueError("C decoder rejected MTF1 header or indexes")
+            raise ValueError("C decoder rejected MTFont header or indexes")
 
     def outline(self, cp):
         idx = ct.c_uint32()

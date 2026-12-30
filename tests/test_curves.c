@@ -81,8 +81,35 @@ static void same_raster(const mtfont_face_t *f, const mtfont_outline_t *a,
     }
 }
 
+/* In the top band the first half of this S curve is clipped. The second
+ * half must still start at the split, just as for two explicit cubics. */
+static void check_clipped_split(void)
+{
+    const mtfont_face_t f = {.units = 64, .grid = 64};
+    mtfont_raster_t work;
+    mtfont_outline_t g;
+    uint8_t whole[64 * 64], split[64 * 64];
+    init_outline(&g, 4);
+    pt(&g, 0, 0, 0, 1);
+    pt(&g, 1, 0, 256, 2);
+    pt(&g, 2, 256, 0, 2);
+    pt(&g, 3, 256, 256, 1);
+    CHECK(draw(&f, &g, &work, whole, sizeof whole, 64) == MTFONT_OK);
+    init_outline(&g, 7);
+    pt(&g, 0, 0, 0, 1);
+    pt(&g, 1, 0, 128, 2);
+    pt(&g, 2, 64, 128, 2);
+    pt(&g, 3, 128, 128, 1);
+    pt(&g, 4, 192, 128, 2);
+    pt(&g, 5, 256, 128, 2);
+    pt(&g, 6, 256, 256, 1);
+    CHECK(draw(&f, &g, &work, split, sizeof split, 64) == MTFONT_OK);
+    CHECK(ink(whole, sizeof whole) && !memcmp(whole, split, sizeof whole));
+}
+
 int main(void)
 {
+    check_clipped_split();
     mtfont_face_t f = {0};
     f.units = 64;
     f.grid = 64;

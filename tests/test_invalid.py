@@ -42,7 +42,7 @@ class InvalidPackTests(unittest.TestCase):
         cls.raw = raw
         pack = Pack(raw)
         assert pack.glyph(65) == A and pack.glyph(67) == EMPTY
-        (_, _, _, _, _, _, _, _, _, count, nr, nt, ro, co, pi, gi, shapes, records, meta) = (
+        (_, _, _, _, _, _, _, _, _, count, _, _, ro, co, pi, gi, shapes, records, _) = (
             HEADER.unpack_from(raw)
         )
         offs = [
@@ -90,3 +90,69 @@ class InvalidPackTests(unittest.TestCase):
         for name, data, cp in self.cases:
             with self.subTest(name):
                 check(self, NativePack, data, cp, "outline")
+
+
+class CompactRecordTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # One constant point, one component rank and one two-byte rANS state.
+        cls.raw = encode(METRICS, {65: Glyph(200, (((1, 2, 1),),))}, compact=True)
+        _, cls.co, cls.pi, cls.gi, cls.shapes, cls.records, _ = HEADER.unpack_from(cls.raw)[-7:]
+        assert cls.raw[cls.shapes :] == bytes.fromhex("01 01 ff 41 42 02 00 10")
+
+    def template(self, text):
+        # Change one template without changing any entropy symbols. Rebuild all
+        # affected offsets and the CRC, so each malformed case reaches its parser.
+        body = bytes.fromhex(text)
+        data = bytearray(self.raw[: self.shapes] + body + self.raw[self.records :])
+        data[self.pi + 3 : self.gi] = len(body).to_bytes(3, "little")
+        for pos, value in [(4, len(data)), (56, self.shapes + len(body)), (60, len(data))]:
+            data[pos : pos + 4] = value.to_bytes(4, "little")
+        return recrc(data)
+
+    def test_anchors_across_contours(self):
+        data = self.template("01 01 ff 41 42 01 01 ff e0 43 e0 44")
+        expected = Glyph(200, (((1, 2, 1),), ((4, 6, 1),)))
+        self.assertEqual(Pack(data).glyph(65), expected)
+        if os.environ.get("MTFONT_HOST_LIB"):
+            self.assertEqual(NativePack(data).outline(65).glyph(), expected)
+
+    def test_invalid_compact_metadata(self):
+        for label, offset, value in [
+            ("wrong bucket", self.co + 16 * 130, 2),
+            ("invalid symbol", self.pi - 1, 64),
+            ("bad block terminator", self.gi + 3, 2),
+            ("inconsistent length", self.records, 1),
+            ("inconsistent wide length", self.records, 0),
+        ]:
+            data = patch(self.raw, offset, value)
+            for reader in (Pack, NativePack) if os.environ.get("MTFONT_HOST_LIB") else (Pack,):
+                with self.subTest(label=label, reader=reader), self.assertRaises(ValueError):
+                    reader(data)
+
+    def test_invalid_compact_programs(self):
+        cases = {
+            "future point": "01 01 ff e0 41 42",
+            "repeated anchor": "01 01 ff df df 41 42",
+            "truncated anchor": "01 01 0f df",
+            "truncated medium": "01 01 0f fe",
+            "truncated signed": "01 01 0f ff 41",
+            "incomplete length": "ff 01",
+            "illegal tag": "01 03 ff 41 42",
+            "unpaired cubic": "01 02 ff 41 42",
+            "too many points": "ff 01 04",
+            "too many contours": "01 01 00 " * 256,
+        }
+        invalid = {name: self.template(text) for name, text in cases.items()}
+        for name, head in [
+            ("short initial prefix", b"\x7f\x00"),
+            ("truncated initial state", b"\x80\x00"),
+            ("truncated advance", b"\x00\x90"),
+            ("wrong final state", b"\x01\x10"),
+        ]:
+            invalid[name] = patch(self.raw, self.records + 1, head)
+        for label, data in invalid.items():
+            with self.subTest(label=label):
+                check(self, Pack, data, 65, "glyph")
+                if os.environ.get("MTFONT_HOST_LIB"):
+                    check(self, NativePack, data, 65, "outline")

@@ -103,6 +103,57 @@ static void check_cache(mtfont_lv_font_t *font)
     lv_draw_buf_destroy(buf);
 }
 
+/* Exercise both directions of collisions. Compare with a separate context
+ * that always paints into the caller's scratch, including after eviction. */
+static void check_churn(mtfont_face_t *face)
+{
+    mtfont_lv_slot_t storage[7];
+    mtfont_lv_context_t cached, plain;
+    mtfont_lv_config_t cfg = {.face = face, .lock = lock, .unlock = unlock, .lock_data = &depth};
+    CHECK(mtfont_lv_init(&plain, &cfg));
+    cfg.slots = storage;
+    cfg.slot_count = 7;
+    cfg.pixel_budget = 6000;
+    CHECK(mtfont_lv_init(&cached, &cfg));
+    mtfont_lv_font_t sizes[2], reference[2];
+    for (unsigned i = 0; i < 2; i++)
+    {
+        CHECK(mtfont_lv_bind(&sizes[i], &cached, 24 + 12 * i));
+        CHECK(mtfont_lv_bind(&reference[i], &plain, 24 + 12 * i));
+    }
+
+    lv_font_glyph_dsc_t pin = describe(sizes, 0x400);
+    const lv_draw_buf_t *first = draw(&pin, NULL);
+    for (unsigned i = 0; i < 128; ++i)
+    {
+        /* Each block has the same glyph index modulo seven or modulo 64. */
+        uint32_t cp = 0x400 + 2 * (i < 64 ? 7 * (1 + i % 19) : 64 * (i % 3));
+        unsigned j = i % 2;
+        lv_font_glyph_dsc_t g = describe(sizes + j, cp);
+        lv_font_glyph_dsc_t ref = describe(reference + j, cp);
+        CHECK(g.adv_w == ref.adv_w && g.box_w == ref.box_w && g.box_h == ref.box_h &&
+              g.ofs_x == ref.ofs_x && g.ofs_y == ref.ofs_y);
+        lv_draw_buf_t *tmp = lv_draw_buf_create(g.box_w, g.box_h, LV_COLOR_FORMAT_A8, LV_STRIDE_AUTO);
+        CHECK(tmp && draw(&ref, tmp) == tmp && !ref.entry && !plain.pixel_bytes);
+        const lv_draw_buf_t *b = draw(&g, NULL);
+        for (unsigned y = 0; y < g.box_h; y++)
+            CHECK(!memcmp(b->data + y * b->header.stride, tmp->data + y * tmp->header.stride, g.box_w));
+        lv_draw_buf_destroy(tmp);
+        lv_font_glyph_release_draw_data(&g);
+        g = describe(sizes + j, cp);
+        CHECK(draw(&g, NULL) == b);
+        lv_font_glyph_release_draw_data(&g);
+        CHECK(draw(&pin, NULL) == first && cached.pixel_bytes <= cfg.pixel_budget);
+    }
+    CHECK(!mtfont_lv_clear(&cached));
+    lv_font_glyph_release_draw_data(&pin);
+    CHECK(mtfont_lv_clear(&cached) && !cached.pixel_bytes && mtfont_lv_clear(&plain));
+    pin = describe(sizes, 0x400);
+    draw(&pin, NULL);
+    lv_font_glyph_release_draw_data(&pin);
+    CHECK(mtfont_lv_clear(&cached));
+}
+
 #if LV_USE_LABEL && LV_USE_DRAW_SW
 static uint32_t framebuffer[128 * 64];
 static unsigned flushes;
@@ -151,10 +202,16 @@ int main(int argc, char **argv)
     CHECK(fp && !fseek(fp, 0, SEEK_END));
     long n = ftell(fp);
     CHECK(n > 0 && !fseek(fp, 0, SEEK_SET));
-    void *data = malloc((size_t)n);
-    CHECK(data && fread(data, 1, (size_t)n, fp) == (size_t)n);
+    /* A resource embedded in a larger mapping may start at any byte. */
+    uint8_t *storage = malloc((size_t)n + 1);
+    CHECK(storage);
+    uint8_t *data = storage + 1;
+    CHECK(fread(data, 1, (size_t)n, fp) == (size_t)n);
     fclose(fp);
     mtfont_face_t face;
+    CHECK(mtfont_open(&face, data, (size_t)n) == MTFONT_OK);
+    CHECK(mtfont_open(&face, data, (size_t)n - 1) == MTFONT_INVALID);
+    CHECK(!face.bytes && !face.glyph_count);
     CHECK(mtfont_open(&face, data, (size_t)n) == MTFONT_OK);
     lv_init();
     mtfont_lv_config_t config = {.face = &face,
@@ -171,6 +228,7 @@ int main(int argc, char **argv)
     CHECK(!mtfont_lv_bind(&font, &ctx, 0) && !mtfont_lv_bind(&font, &ctx, 1025));
     CHECK(mtfont_lv_bind(&font, &ctx, 24));
     check_cache(&font);
+    check_churn(&face);
 #if LV_USE_LABEL && LV_USE_DRAW_SW
     check_label(&font);
 #endif
@@ -185,6 +243,6 @@ int main(int argc, char **argv)
     }
     CHECK(mtfont_lv_clear(&ctx) && locks && !depth);
     lv_deinit();
-    free(data);
+    free(storage);
     return 0;
 }
